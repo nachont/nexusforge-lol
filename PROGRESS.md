@@ -45,4 +45,14 @@ Hardened remaining edge cases across 16 modules (original `scratch/nexusforge-lo
 - `index.html`, `tests/runner.html`, `src/app.js`: aligned initial `#lockGameBtn` label (`Record result`) and `adjWinRate == null` guard; `tests/runner.html` runs `57/57` tests; added `tests/hardening.mjs` (10 tests) to `.github/workflows/ci.yml`.
 - Built fresh allowlist-only static archive `../nexusforge-lol-deploy.zip` including bundled `src/vendor/fzstd/`.
 
-External items honestly still pending: official local `stl-hackathon-2026-grid-starter` validation, hosted GitHub Actions CI & Cloudflare HTTPS deploy, final narrated video/Devpost submit, and user confirmation of genuine JetBrains IDE screenshots.
+External items honestly still pending: hosted Cloudflare HTTPS deploy, final narrated video/Devpost submit, and final JetBrains IDE screenshot of the updated `NexusQA` copy.
+
+## 7. Real GRID LoL schema verification & GitHub Actions CI green
+
+- Published clean repository (`88` allowlisted files, `0` GRID data, `0` `.idea/`) and confirmed GitHub Actions CI green on all 3 jobs (`GRID License-Leak Guard`, `JS Engine Smoke Suite`, `Python ETL Unit Tests`).
+- Verified read-only against local `stl-hackathon-2026-grid-starter` outside the repository (zero proprietary rows copied or committed): `meta/*.csv` (`1,741` LoL rows → `1,697` valid, `44` invalid excluded, `44` teams, `METADATA ONLY`, `protected: true`) plus three representative `.jsonl.zst` LoL feeds (`~40.1 MB` raw decompressed via bundled offline `fzstd`, exact JS↔Python line/byte/session/validity parity).
+- Fixed three real-data schema bugs uncovered only by testing real GRID LoL feeds:
+  1. `grid-parser.js`: read player coordinates from `actor.state.game.position` / `target.state.game.position` (fallback to `state.position`), restoring `148/148` and `78/78` Rift coordinates (previously `0`).
+  2. `grid-parser.js`, `macro-analytics.js`, `rift-map.js`: match real elemental/elder drakes (`slayMountainDrake`, `slayOceanDrake`, `slayHextechDrake`, `slayCloudDrake`, `slayInfernalDrake`, `slayChemtechDrake`, `slayElderDragon`) and Atakhan (`slayVoraciousAtakhan` / `slayRuinousAtakhan`), restoring real `firstDrakePct` and map markers.
+  3. `grid-parser.js`: scope `draftActions` and `timelineEvents` per `gameId` from `seriesStateDelta.games[0].id`, fixing multi-game ban inflation (`90` → `[10, 10, 10]` across 3 games).
+- Added a synthetic real-schema regression test in `tests/hardening.mjs` (`11/11`) and re-ran full local gate (`10/10` Node suites, `4/4` Python tests, `57/57` Chrome `tests/coach.cjs`, `0` failures).

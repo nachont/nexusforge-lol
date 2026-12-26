@@ -238,8 +238,10 @@ export function createGridJsonlReducer() {
       }
 
       if (t === 'team-picked-character' || t === 'team-banned-character') {
+        const evtGameId = String(evt.seriesStateDelta?.games?.[0]?.id || evt.actor?.state?.game?.id || '');
         currentSession.draftActions.push({
           occurredAt: env.occurredAt || null,
+          gameId: evtGameId,
           action: t.includes('picked') ? 'pick' : 'ban',
           teamId: String(evt.actor?.id || ''),
           teamName: evt.actor?.state?.name || '',
@@ -250,14 +252,19 @@ export function createGridJsonlReducer() {
       if (
         t === 'player-killed-player' ||
         t === 'player-completed-slayDragon' ||
+        t === 'player-completed-slayElderDragon' ||
+        /^player-completed-slay(Mountain|Ocean|Hextech|Cloud|Infernal|Chemtech)Drake$/.test(t) ||
+        /^player-completed-slay(Voracious|Ruinous)?Atakhan$/.test(t) ||
         t === 'player-completed-slayBaron' ||
         t === 'player-completed-slayVoidGrub' ||
         t === 'player-completed-slayRiftHerald' ||
         t === 'player-destroyed-tower'
       ) {
-        const pos = evt.actor?.state?.position || evt.target?.state?.position || null;
+        const pos = evt.actor?.state?.game?.position || evt.target?.state?.game?.position || evt.actor?.state?.position || evt.target?.state?.position || null;
+        const evtGameId = String(evt.seriesStateDelta?.games?.[0]?.id || evt.actor?.state?.game?.id || '');
         currentSession.timelineEvents.push({
           occurredAt: env.occurredAt || null,
+          gameId: evtGameId,
           seq,
           type: t,
           actorName: evt.actor?.state?.name || '',
@@ -309,8 +316,8 @@ export function createGridJsonlReducer() {
               assists: typeof p.killAssistsGiven === 'number' ? p.killAssistsGiven : null
             }))
           })),
-          draftActions: s.draftActions,
-          timelineEvents: s.timelineEvents
+          draftActions: s.draftActions.filter((d) => !d.gameId || d.gameId === String(g.id)),
+          timelineEvents: s.timelineEvents.filter((e) => !e.gameId || e.gameId === String(g.id))
         });
       }
     }

@@ -66,7 +66,7 @@ export function computeTeamMetrics(dataset, teamId, { halfLifeDays = 30 } = {}) 
     if (Array.isArray(g.events) && g.events.length > 0) {
       evtGames++;
       const first = (type) => g.events.find((e) => e.type === type);
-      if (first('player-completed-slayDragon')?.side === side) fd++;
+      if (g.events.find((e) => /slay.*(Drake|Dragon)/i.test(e.type || ''))?.side === side) fd++;
       if (first('player-completed-slayVoidGrub')?.side === side) fg++;
       if (first('player-completed-slayRiftHerald')?.side === side) fh++;
       if (first('player-destroyed-tower')?.side === side) ft++;

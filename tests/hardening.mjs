@@ -231,4 +231,42 @@ test('storage helpers survive localStorage quota/security exceptions and draft-e
   assert.ok(Number.isFinite(ev.blueWinProb) && Number.isFinite(ev.redWinProb));
 });
 
+test('grid-parser handles real GRID game.position, elemental drakes, Atakhan, and per-game ban scoping', () => {
+  const lines = [
+    JSON.stringify({
+      seriesId: '777', occurredAt: '2026-06-01T10:00:00Z', sequenceNumber: 1,
+      events: [{
+        id: 's1', type: 'grid-started-feed', includesFullState: true,
+        seriesState: {
+          title: 'lol', valid: true,
+          games: [
+            { id: 'gA', started: true, finished: true, teams: [{ id: 't1', name: 'A', side: 'blue', won: true, players: [] }, { id: 't2', name: 'B', side: 'red', won: false, players: [] }] },
+            { id: 'gB', started: true, finished: true, teams: [{ id: 't1', name: 'A', side: 'blue', won: true, players: [] }, { id: 't2', name: 'B', side: 'red', won: false, players: [] }] }
+          ]
+        }
+      }]
+    }),
+    JSON.stringify({
+      seriesId: '777', occurredAt: '2026-06-01T10:01:00Z', sequenceNumber: 2,
+      events: [
+        { id: 'b1', type: 'team-banned-character', actor: { id: 't1', state: { name: 'A' } }, target: { state: { name: 'Azir' } }, seriesStateDelta: { games: [{ id: 'gA' }] } },
+        { id: 'b2', type: 'team-banned-character', actor: { id: 't2', state: { name: 'B' } }, target: { state: { name: 'Ahri' } }, seriesStateDelta: { games: [{ id: 'gB' }] } },
+        { id: 'k1', type: 'player-killed-player', actor: { id: 'p1', state: { name: 'J', side: 'blue', game: { position: { x: 4200, y: 9800 } } } }, target: { state: { name: 'E', side: 'red' } }, seriesStateDelta: { games: [{ id: 'gA' }] } },
+        { id: 'd1', type: 'player-completed-slayMountainDrake', actor: { id: 'p1', state: { name: 'J', side: 'blue', game: { position: { x: 9800, y: 4400 } } } }, seriesStateDelta: { games: [{ id: 'gA' }] } },
+        { id: 'a1', type: 'player-completed-slayVoraciousAtakhan', actor: { id: 'p1', state: { name: 'J', side: 'blue', game: { position: { x: 5000, y: 10000 } } } }, seriesStateDelta: { games: [{ id: 'gB' }] } }
+      ]
+    })
+  ];
+  const parsed = parseGridJsonl(lines.join('\n'));
+  const ds = buildDatasetFromGridFeed(parsed);
+  assert.deepEqual(ds.games[0].blueBans, ['Azir']);
+  assert.deepEqual(ds.games[0].redBans, []);
+  assert.deepEqual(ds.games[1].redBans, ['Ahri']);
+  assert.equal(ds.games[0].events.length, 2);
+  assert.equal(ds.games[0].events[0].x, 4200);
+  assert.equal(ds.games[0].events[0].y, 9800);
+  assert.equal(ds.games[1].events.length, 1);
+  assert.equal(computeTeamMetrics(ds, 't1').firstDrakePct, 50);
+});
+
 console.log(`\nALL ${passed} HARDENING REGRESSION TESTS PASSED`);

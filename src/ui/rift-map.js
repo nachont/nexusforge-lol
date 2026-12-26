@@ -163,7 +163,8 @@ export function drawRiftMap(canvas, { game, maxSec = 99999, layers = { heat: tru
       const px = sx(e.x), py = sy(e.y);
       let sym = 'T';
       const col = e.side === 'blue' ? '#00aeef' : '#f43f5e';
-      if (e.type?.includes('Dragon')) sym = 'D';
+      if (/Drake|Dragon/i.test(e.type || '')) sym = 'D';
+      else if (/Atakhan/i.test(e.type || '')) sym = 'A';
       else if (e.type?.includes('Baron')) sym = 'B';
       else if (e.type?.includes('VoidGrub')) sym = 'G';
       else if (e.type?.includes('Herald')) sym = 'H';
