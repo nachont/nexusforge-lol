@@ -15,3 +15,7 @@ We ran the WebStorm 2026.3.2 offline inspector on src/engines with Project Defau
 Antigravity then implemented legal multi-action search and exact flex assignment. Codex ran the independent suites and connected scenario lines and complete lineup counts to the draft UI. The team kept the coach in control and separated the historical diagnostic from the simulator.
 
 No Junie, Air or JetBrains AI Assistant session is claimed. The WebStorm contribution was static analysis. The AI contributions came from ChatGPT, Codex and Antigravity.
+
+## Real GRID LoL validation follow-up
+
+After publishing to GitHub Actions (all three CI jobs green, zero proprietary data committed), read-only local testing against three representative `.jsonl.zst` LoL feeds outside the repository (`~40.1 MB` raw decompressed via bundled offline `fzstd`, exact JS↔Python line/byte/session/validity parity) uncovered three schema gaps missed by synthetic fixtures: player coordinates nested under `actor.state.game.position`, elemental/elder drake and Atakhan event names (`slayMountainDrake`, `slayElderDragon`, `slayVoraciousAtakhan`, etc.), and per-game `draftActions` scoping via `seriesStateDelta.games[0].id` (eliminating multi-game ban inflation). All three were fixed and covered by a synthetic regression in `tests/hardening.mjs` (`11/11`), alongside a fresh `WebStorm 2026.3.2` project capture kept locally outside the repo for submission media.

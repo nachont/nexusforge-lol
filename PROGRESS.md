@@ -45,7 +45,7 @@ Hardened remaining edge cases across 16 modules (original `scratch/nexusforge-lo
 - `index.html`, `tests/runner.html`, `src/app.js`: aligned initial `#lockGameBtn` label (`Record result`) and `adjWinRate == null` guard; `tests/runner.html` runs `57/57` tests; added `tests/hardening.mjs` (10 tests) to `.github/workflows/ci.yml`.
 - Built fresh allowlist-only static archive `../nexusforge-lol-deploy.zip` including bundled `src/vendor/fzstd/`.
 
-External items honestly still pending: hosted Cloudflare HTTPS deploy, final narrated video/Devpost submit, and final JetBrains IDE screenshot of the updated `NexusQA` copy.
+External items honestly still pending: hosted Cloudflare HTTPS deploy and final narrated video/Devpost submit. (Fresh `WebStorm 2026.3.2` screenshot captured locally in `../release-v6/jetbrains-webstorm-nexusqa.jpg`.)
 
 ## 7. Real GRID LoL schema verification & GitHub Actions CI green
 
