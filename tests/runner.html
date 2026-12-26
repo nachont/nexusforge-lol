@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>NexusForge v5 Automated Test Suite (57 Regression Tests)</title>
+  <style>
+    body { font-family: ui-monospace, monospace; background: #070b12; color: #e2e8f0; max-width: 980px; margin: 28px auto; padding: 0 20px; }
+    h1 { color: #00aeef; font-size: 20px; margin-bottom: 6px; }
+    .cat { color: #f59e0b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; margin: 16px 0 4px; padding-bottom: 3px; border-bottom: 1px solid rgba(245,158,11,0.3); }
+    .row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; border-bottom: 1px solid rgba(148,163,184,0.14); font-size: 12px; }
+    .pass { color: #22c55e; font-weight: 700; flex-shrink: 0; }
+    .fail { color: #f43f5e; font-weight: 700; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+  <h1>NexusForge v5 Automated Browser Regression Suite</h1>
+  <div id="summary" style="margin-bottom:14px; color:#94a3b8;">Running 57 tests…</div>
+  <div id="results"></div>
+  <script type="module">
+    import { CHAMPIONS, CHAMP_MAP } from '../src/data/champions.js';
+    import { buildSyntheticDataset } from '../src/data/synthetic-league.js';
+    import { DRAFT_STEPS, createDraftSeries, applyDraftAction, undoDraftAction, redoDraftAction, lockGameAndAdvance, getLockedChampions, solveRoleAssignment, evaluateComposition, getDraftRecommendations } from '../src/engines/fearless-engine.js';
+    import { evaluateDraftMatchup } from '../src/engines/draft-evaluator.js';
+    import { runFearlessMonteCarlo } from '../src/engines/monte-carlo.js';
+    import { computeTeamMetrics } from '../src/engines/macro-analytics.js';
+    import { detectOpponentExploits } from '../src/engines/opponent-exploits.js';
+    import { computePairSynergies } from '../src/engines/pair-synergy.js';
+    import { computeMetaShift } from '../src/engines/telemetry-diff.js';
+    import { makeGameKey, mergePartialState, parseCsv, parseGridJsonl, parseGridMetaBundle } from '../src/engines/grid-parser.js';
+    import { buildDatasetFromGridMeta, buildDatasetFromGridFeed, resolveChampId, DATASET_MODES } from '../src/engines/dataset-adapter.js';
+    import { auditGridFeedHealth } from '../src/engines/grid-validator.js';
+    import { computeRemainingPoolByRole, swapSeriesSides, simulateFullBo5Script } from '../src/engines/bo5-planner.js';
+    import { encodeDraftHash, decodeDraftHash } from '../src/engines/share-state.js';
+    import { addRiftNote, getNotesForGame, deleteRiftNote } from '../src/engines/rift-notes.js';
+    import { saveSeriesSnapshot, listSavedSeries, deleteSavedSeries } from '../src/engines/storage.js';
+    import { adjustedWinRate, betaCredibleInterval, recencyWeight, effectiveSampleSize, estimateWeightedWinRate, buildContextualPrior, classifyConfidence, metricValue, formatMetric } from '../src/engines/statistical-confidence.js';
+    import { computeLaneMatchup } from '../src/engines/matchup-engine.js';
+    import { brierScore, logLoss, calibrationCurve, evaluateDraftCalibration } from '../src/engines/calibration-engine.js';
+    import { buildEvidencePack } from '../src/engines/evidence-engine.js';
+    import { analyzePoolPressure, evaluatePickPoolImpact } from '../src/engines/pool-pressure.js';
+    import { predictOpponentResponses } from '../src/engines/opponent-response.js';
+    import { runFearlessLookahead } from '../src/engines/draft-lookahead.js';
+    import { compareDraftStrategies } from '../src/engines/strategy-comparison.js';
+    import { createDecisionLog, appendDecision, exportDecisionLogJson, MODEL_VERSION } from '../src/engines/decision-log.js';
+    import { exportScoutingCsv, exportWarRoomHtml } from '../src/engines/warroom-export.js';
+    import { generateCoachingBrief } from '../src/engines/byok-coach.js';
+
+    const results = [];
+    let currentCat = '';
+    const cat = (label) => { currentCat = label; };
+    const test = (name, fn) => {
+      const c = currentCat;
+      results.push((async () => {
+        try {
+          const detail = await fn();
+          return { cat: c, name, ok: true, detail: String(detail || 'OK') };
+        } catch (err) {
+          return { cat: c, name, ok: false, detail: err.message };
+        }
+      })());
+    };
+    const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
+    const ds = buildSyntheticDataset(12345);
+    const tMap = new Map(ds.teams.map((t) => [t.id, t]));
+
+    // --- 1. DRAFT ENGINE (12) ---
+    cat('1. Draft & Fearless Engine');
+    test('Champion registry has >= 60 unique IDs with provenance flags', () => {
+      const ids = new Set(CHAMPIONS.map((c) => c.id));
+      assert(ids.size >= 60 && ids.size === CHAMPIONS.length, `Got ${ids.size}/${CHAMPIONS.length}`);
+      assert(CHAMPIONS.every((c) => ['curated', 'observed', 'heuristic', 'unknown'].includes(c.roleSource)), 'Bad roleSource');
+      return `${ids.size} champs, all provenance-tagged`;
+    });
+    test('Legal 20-step BB1→RP5 draft order enforced', () => {
+      assert(DRAFT_STEPS.length === 20 && DRAFT_STEPS[0].label === 'BB1' && DRAFT_STEPS[19].label === 'RP5', 'Bad draft order');
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      for (let i = 0; i < 20; i++) assert(applyDraftAction(s, CHAMPIONS[i].id).ok, `Step ${i} failed`);
+      assert(s.current.blueBans.length === 5 && s.current.redBans.length === 5 && s.current.bluePicks.length === 5 && s.current.redPicks.length === 5, 'Slot counts wrong');
+      return '20 steps, 5/5/5/5 slots';
+    });
+    test('Rejects action after 20-step draft completion', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      for (let i = 0; i < 20; i++) applyDraftAction(s, CHAMPIONS[i].id);
+      const extra = applyDraftAction(s, CHAMPIONS[20].id);
+      assert(!extra.ok, 'Allowed 21st action');
+      return extra.reason;
+    });
+    test('Rejects duplicate ban or pick in same game', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      assert(applyDraftAction(s, 'Azir').ok, 'Initial ban failed');
+      assert(!applyDraftAction(s, 'Azir').ok, 'Duplicate allowed');
+      return 'Duplicate rejected';
+    });
+    test('Standard mode keeps full pool unlocked across games', () => {
+      const s = createDraftSeries({ mode: 'standard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      for (let i = 0; i < 20; i++) applyDraftAction(s, CHAMPIONS[i].id);
+      lockGameAndAdvance(s, 'blue');
+      assert(getLockedChampions(s).size === 0, 'Standard mode locked champs');
+      return '0 locked';
+    });
+    test('Soft Fearless isolates Blue vs Red lockouts', () => {
+      const s = createDraftSeries({ mode: 'soft', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      for (let i = 0; i < 20; i++) applyDraftAction(s, CHAMPIONS[i].id);
+      lockGameAndAdvance(s, 'blue');
+      assert(getLockedChampions(s, 'blue').size === 5 && getLockedChampions(s, 'red').size === 5, 'Soft split mismatch');
+      return '5 blue / 5 red';
+    });
+    test('Hard Fearless locks all 10 picked champs entering Game 2', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      for (let i = 0; i < 20; i++) applyDraftAction(s, CHAMPIONS[i].id);
+      lockGameAndAdvance(s, 'blue');
+      assert(getLockedChampions(s).size === 10 && s.gameNumber === 2, 'Hard lock mismatch');
+      return '10 locked, G2';
+    });
+    test('Ironman Fearless locks all 20 picks and bans', () => {
+      const s = createDraftSeries({ mode: 'ironman', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      for (let i = 0; i < 20; i++) applyDraftAction(s, CHAMPIONS[i].id);
+      lockGameAndAdvance(s, 'red');
+      assert(getLockedChampions(s).size === 20, 'Ironman lock mismatch');
+      return '20 locked';
+    });
+    test('Undo and Redo stack restores exact turn state', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      applyDraftAction(s, 'Azir'); applyDraftAction(s, 'Orianna');
+      assert(undoDraftAction(s) && s.current.stepIdx === 1 && s.current.redBans.length === 0, 'Undo wrong');
+      assert(redoDraftAction(s) && s.current.stepIdx === 2 && s.current.redBans[0] === 'Orianna', 'Redo wrong');
+      return 'Exact stack match';
+    });
+    test('Role-Flex optimal assignment produces 5 unique roles', () => {
+      const r = solveRoleAssignment(['KSante', 'Sejuani', 'Azir', 'Varus', 'Rell']);
+      assert(Object.keys(r.assignment).length === 5 && new Set(Object.values(r.assignment)).size === 5, 'Role collision');
+      return `fitScore=${r.fitScore}`;
+    });
+    test('Series continuity: swap sides & remaining S/A meta pool', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      swapSeriesSides(s);
+      assert(s.blueTeamId === ds.teams[1].id && s.redTeamId === ds.teams[0].id, 'Swap failed');
+      assert(computeRemainingPoolByRole(s).length === 5, 'Missing role in pool tracker');
+      return 'Swap + 5 roles OK';
+    });
+    test('Draft preview clone never mutates live draft history', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      applyDraftAction(s, 'Azir');
+      const histLen = s.history.length;
+      const preview = JSON.parse(JSON.stringify(s));
+      applyDraftAction(preview, 'Orianna');
+      assert(s.current.stepIdx === 1 && s.history.length === histLen && s.current.redBans.length === 0, 'Live state mutated!');
+      return 'Isolated clone verified';
+    });
+
+    // --- 2. STATISTICAL ENGINE (11) ---
+    cat('2. Statistical Confidence & Matchup Engine');
+    test('Bayesian Beta(5,5) smoothing: 4/4 → 64.3%', () => {
+      const p = adjustedWinRate(4, 4, 5, 5);
+      assert(Math.abs(p - 9 / 14) < 1e-9, `Got ${p}`);
+      return `${(p * 100).toFixed(1)}%`;
+    });
+    test('Bayesian zero observations returns uninformative prior 50.0% / None', () => {
+      const est = estimateWeightedWinRate([]);
+      assert(est.adjustedWr === 0.5 && est.observedWr === null && est.confidence === 'None', 'Bad 0-obs result');
+      return 'adj=50%, conf=None';
+    });
+    test('High-sample 30/40 approaches 75% with High confidence', () => {
+      const obs = Array.from({ length: 40 }, (_, i) => ({ won: i < 30, ageDays: 1 }));
+      const est = estimateWeightedWinRate(obs, { halfLifeDays: 30 });
+      assert(est.adjustedWr > 0.68 && est.confidence === 'High', `Got ${est.adjustedWr}, ${est.confidence}`);
+      return `adj=${(est.adjustedWr * 100).toFixed(1)}% (${est.confidence})`;
+    });
+    test('Credible interval stays within [0,1] and narrows as N grows', () => {
+      const ciSmall = betaCredibleInterval(2, 4, 5, 5);
+      const ciLarge = betaCredibleInterval(20, 40, 5, 5);
+      assert(ciSmall.low >= 0 && ciSmall.high <= 1 && ciLarge.width < ciSmall.width, 'Bad CI bounds');
+      return `width ${ciSmall.width.toFixed(2)} → ${ciLarge.width.toFixed(2)}`;
+    });
+    test('Recency decay halves weight at exact halfLifeDays', () => {
+      assert(Math.abs(recencyWeight(30, 30) - 0.5) < 1e-9, 'Decay at half-life wrong');
+      assert(recencyWeight(999, Infinity) === 1, 'All-history weight wrong');
+      return 'w(30,30)=0.50, w(all)=1.00';
+    });
+    test('Kish effective sample size shrinks under skewed weights', () => {
+      const uni = effectiveSampleSize([1, 1, 1, 1]);
+      const skew = effectiveSampleSize([1, 0.1, 0.1, 0.1]);
+      assert(Math.abs(uni - 4) < 1e-9 && skew < 2, `uni=${uni}, skew=${skew}`);
+      return `uniform=${uni.toFixed(1)}, skewed=${skew.toFixed(2)}`;
+    });
+    test('Contextual prior excludes current game ID (no double-counting)', () => {
+      const all = [{ gameId: 'g1', won: true }, { gameId: 'g2', won: true }, { gameId: 'g3', won: false }, { gameId: 'g4', won: false }];
+      const pr = buildContextualPrior(all, new Set(['g1']), 10);
+      assert(pr.sampleSize === 3 && pr.alpha < pr.beta, `Got n=${pr.sampleSize}, a=${pr.alpha}, b=${pr.beta}`);
+      return `excluded g1 → n=${pr.sampleSize}`;
+    });
+    test('Invalid numerical inputs handled gracefully in Bayesian math', () => {
+      const p = adjustedWinRate(NaN, -5, -1, NaN);
+      assert(Number.isFinite(p) && p === 0.5, `Got ${p}`);
+      return 'Returned safe 0.50';
+    });
+    test('Missing direct lane matchup never fabricates win-rate stats', () => {
+      const m = computeLaneMatchup(ds, { role: 'MID', allyChamp: 'Azir', enemyChamp: 'NoSuchChamp' });
+      assert(!m.available && m.directGames === 0 && m.observedWr === null && m.adjustedWr === null, 'Fabricated matchup!');
+      return 'available=false, wr=null';
+    });
+    test('Present direct lane matchup applies hierarchical Bayesian estimate', () => {
+      const g = ds.games.find((x) => x.bluePicks.length >= 5 && x.redPicks.length >= 5);
+      const aMid = g.bluePicks.find((p) => p.role === 'MID').champId;
+      const eMid = g.redPicks.find((p) => p.role === 'MID').champId;
+      const m = computeLaneMatchup(ds, { role: 'MID', allyChamp: aMid, enemyChamp: eMid });
+      assert(m.available && m.directGames >= 1 && m.adjustedWr !== null, 'Matchup miss');
+      return `${aMid} vs ${eMid}: n=${m.directGames}, adj=${m.adjustedWr}%`;
+    });
+    test('Provenance metricValue & formatMetric emit N/A for unavailable data', () => {
+      const m = metricValue(null, { available: false, source: 'grid-meta', reason: 'Event feed required' });
+      assert(formatMetric(m, '%') === 'N/A' && !m.available, 'Did not return N/A');
+      const pk = buildEvidencePack({ title: 'Test', sampleSize: 0, source: 'heuristic' });
+      assert(pk.confidence === 'Low', 'Bad pack confidence');
+      return 'N/A + evidence pack OK';
+    });
+
+    // --- 3. FEARLESS FUTURE IMPACT (7) ---
+    cat('3. Fearless Future Impact Engine');
+    test('Pool pressure avoids double-counting flex champions across roles', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      const pp = analyzePoolPressure(s, ds.teams[0]);
+      const sumAssigned = pp.reduce((a, r) => a + r.currentViable, 0);
+      const totalSA = CHAMPIONS.filter((c) => c.metaTier === 'S' || c.metaTier === 'A').length;
+      assert(sumAssigned === totalSA, `Double-counted! sum=${sumAssigned}, unique=${totalSA}`);
+      return `${sumAssigned} == ${totalSA} unique S/A champs`;
+    });
+    test('evaluatePickPoolImpact decreases role pool monotonically', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      const imp = evaluatePickPoolImpact(s, ds.teams[0], 'Varus');
+      assert(imp.afterPickViable <= imp.currentViable, 'Pool grew after picking champ!');
+      return `${imp.role}: ${imp.currentViable} → ${imp.afterPickViable} (G5 ${imp.projectedG5Viable})`;
+    });
+    test('predictOpponentResponses excludes banned/picked/locked champs', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      applyDraftAction(s, 'Azir');
+      const res = predictOpponentResponses(s, ds.teams[1], 'blue', 'Orianna', 4);
+      assert(res.length === 4 && !res.some((r) => r.champ.id === 'Azir' || r.champ.id === 'Orianna'), 'Leaked blocked champ');
+      return `Top=${res[0].champ.name}`;
+    });
+    test('Fearless lookahead beam search is bounded and fast (<500ms)', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      const lh = runFearlessLookahead(s, tMap);
+      assert(lh.candidates.length > 0 && lh.elapsedMs < 500 && lh.method === 'pruned-beam-search', 'Lookahead issue');
+      return `${lh.elapsedMs}ms · top=${lh.candidates[0].name} (U=${lh.candidates[0].utility})`;
+    });
+    test('Lookahead output explicitly avoids exact minimax label', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      const lh = runFearlessLookahead(s, tMap);
+      assert(/not exact minimax/i.test(lh.note), 'Missing honesty disclaimer');
+      return 'Pruned beam search labeled honestly';
+    });
+    test('compareDraftStrategies builds 3 side-by-side strategies', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      const st = compareDraftStrategies(runFearlessLookahead(s, tMap));
+      assert(st.length === 3 && st.every((x) => typeof x.utility === 'number'), 'Bad strategies');
+      return st.map((x) => x.name).join(' / ');
+    });
+    test('Decision log records alternatives, model version & exports JSON', () => {
+      const log = createDecisionLog();
+      appendDecision(log, { gameNumber: 1, stepLabel: 'BB1', side: 'blue', action: 'ban', champId: 'Azir', champName: 'Azir', coachNote: 'Respect ban' });
+      const out = JSON.parse(exportDecisionLogJson(log, { mode: 'hard' }));
+      assert(out.model_version === MODEL_VERSION && out.decisions.length === 1 && out.decisions[0].coachNote === 'Respect ban', 'Decision export wrong');
+      return `1 decision · ${out.model_version}`;
+    });
+
+    // --- 4. MONTE CARLO & CALIBRATION (8) ---
+    cat('4. Monte Carlo & Calibration Engine');
+    test('Monte Carlo is strictly reproducible with identical seed', () => {
+      const r1 = runFearlessMonteCarlo({ teamA: ds.teams[0], teamB: ds.teams[1], iterations: 500, seed: 2026 });
+      const r2 = runFearlessMonteCarlo({ teamA: ds.teams[0], teamB: ds.teams[1], iterations: 500, seed: 2026 });
+      assert(r1.teamA.seriesWinPct === r2.teamA.seriesWinPct && JSON.stringify(r1.outcomeCounts) === JSON.stringify(r2.outcomeCounts), 'Seed mismatch');
+      return `seed=2026 → ${r1.teamA.seriesWinPct}%`;
+    });
+    test('Monte Carlo outcomes sum to exact iterations & stop at 3 wins', () => {
+      const r = runFearlessMonteCarlo({ teamA: ds.teams[0], teamB: ds.teams[1], iterations: 1000, seed: 99 });
+      const sum = Object.values(r.outcomeCounts).reduce((a, b) => a + b, 0);
+      assert(sum === 1000 && r.samplingSePct > 0, `Sum=${sum}`);
+      return `sum=${sum}, SE ±${r.samplingSePct}%, ${r.elapsedMs}ms`;
+    });
+    test('Already-decided score (3-0) yields 0 reached games & null collapse%', () => {
+      const r = runFearlessMonteCarlo({ teamA: ds.teams[0], teamB: ds.teams[1], iterations: 100, startWinsA: 3, startWinsB: 0 });
+      assert(r.reachProbPct.every((p) => p === 0) && r.teamA.roles[0].collapsePct.every((v) => v === null), 'Ran impossible games!');
+      return 'No impossible G4/G5';
+    });
+    test('Partial score 2-0 skips G1/G2 & never produces 1-3 or 0-3', () => {
+      const r = runFearlessMonteCarlo({ teamA: ds.teams[0], teamB: ds.teams[1], iterations: 500, startWinsA: 2, startWinsB: 0, seed: 7 });
+      assert(r.reachProbPct[0] === 0 && r.reachProbPct[1] === 0 && r.outcomeCounts['1-3'] === 0 && r.outcomeCounts['0-3'] === 0, 'Impossible outcome!');
+      return `G3 reach=${r.reachProbPct[2]}%, G5 reach=${r.reachProbPct[4]}%`;
+    });
+    test('Full Bo5 Hard Fearless script produces 50 unique picks (0 repeats)', () => {
+      const sim = simulateFullBo5Script({ teamA: ds.teams[0], teamB: ds.teams[1], mode: 'hard', gamesCount: 5 });
+      const uniq = new Set(sim.completedGames.flatMap((g) => [...g.bluePicks, ...g.redPicks]));
+      assert(sim.completedGames.length === 5 && uniq.size === 50, `Got ${uniq.size}`);
+      return '5 games · 50 unique';
+    });
+    test('Draft Matchup Evaluator probabilities sum to 100%', () => {
+      const ev = evaluateDraftMatchup(['KSante', 'Sejuani', 'Azir', 'Varus', 'Rell'], ['Gnar', 'Maokai', 'Orianna', 'KaiSa', 'Nautilus']);
+      assert(Math.abs(ev.blueWinProb + ev.redWinProb - 100) < 0.2, 'Sum != 100');
+      return `${ev.blueWinProb}% vs ${ev.redWinProb}%`;
+    });
+    test('Brier score, Log Loss & calibration curve exact bounds', () => {
+      const b = brierScore([0.8, 0.2], [1, 0]);
+      const ll = logLoss([0.8, 0.2], [1, 0]);
+      const cv = calibrationCurve([0.1, 0.9], [0, 1], 5);
+      assert(b === 0.04 && ll > 0 && ll < 0.25 && cv.length === 5, `b=${b}, ll=${ll}`);
+      return `Brier=${b}, LogLoss=${ll}`;
+    });
+    test('Calibration engine flags small sample uncalibrated & runs 70/30 split', () => {
+      const small = evaluateDraftCalibration([{ features: [1,0,0,0,1,0], label: 1 }], { minSamples: 25 });
+      assert(!small.calibrated && /Experimental/i.test(small.label), 'Small sample mislabeled');
+      const syn = Array.from({ length: 40 }, (_, i) => ({ features: [i % 2 ? 1.5 : -1.5, 0, 0, 0, 1, 0], label: i % 2 ? 1 : 0 }));
+      const full = evaluateDraftCalibration(syn, { minSamples: 25 });
+      assert(full.trainSize === 28 && full.valSize === 12 && full.brier !== null, 'Split wrong');
+      return `train=${full.trainSize}, val=${full.valSize}, brier=${full.brier}`;
+    });
+
+    // --- 5. GRID CONTRACT & MISSING-DATA SEMANTICS (14) ---
+    cat('5. GRID Contract & Missing-Data Provenance');
+    test('makeGameKey creates composite title:seriesId:session:gameId', () => {
+      assert(makeGameKey('lol', 2885343, 2, 'g-9') === 'lol:2885343:2:g-9', 'Bad composite key');
+      return 'lol:2885343:2:g-9';
+    });
+    test('RFC-4180 CSV handles quoted fields, embedded commas & escaped quotes', () => {
+      const rows = parseCsv('a,b,c\n"Org, ""Pro""",123,"Blue, Side"');
+      assert(rows.length === 1 && rows[0].a === 'Org, "Pro"' && rows[0].c === 'Blue, Side', 'CSV parse fail');
+      return rows[0].a;
+    });
+    test('UTF-8 BOM stripped cleanly in CSV and JSONL', () => {
+      const r = parseCsv('\uFEFFtitle,series_id\nlol,42');
+      const f = parseGridJsonl('\uFEFF' + JSON.stringify({ id: '1', seriesId: '42', sequenceNumber: 1, events: [{ type: 'series-ended-game', includesFullState: true, seriesState: { valid: true, games: [{ id: 'g1', teams: [] }] } }] }));
+      assert(r[0].title === 'lol' && f.validGames.length === 1, 'BOM broke header/JSON');
+      return 'CSV + JSONL BOM clean';
+    });
+    test('Replayed feed starts cannot split or rewind a session', () => {
+      const start = id => ({ id, seriesId: '001', sequenceNumber: 1, events: [{ type: 'grid-started-feed' }] });
+      const next = id => ({ id, seriesId: '001', sequenceNumber: 2, events: [] });
+      const feed = [start('a'), start('a'), next('b'), next('c'), start('d'), start('a'), next('e')];
+      const rep = parseGridJsonl(feed.map(x => JSON.stringify(x)).join('\n'));
+      assert(rep.sessionsCount === 2 && rep.duplicateEnvelopes === 3, 'Incorrect session boundary or duplicate count');
+    });
+    test('Multi-session feed splits at sequenceNumber=1 grid-started-feed', () => {
+      const raw = [
+        JSON.stringify({ id: '1', seriesId: '2885343', sequenceNumber: 1, events: [{ type: 'grid-started-feed' }] }),
+        JSON.stringify({ id: '2', seriesId: '2885343', sequenceNumber: 1, events: [{ type: 'grid-started-feed' }] })
+      ].join('\n');
+      const rep = parseGridJsonl(raw);
+      assert(rep.sessionsCount === 2 && rep.multiSessionDetected, 'Did not split sessions');
+      return '2 sessions split';
+    });
+    test('Invalid session (valid: false) excluded from validGames', () => {
+      const rep = parseGridJsonl(JSON.stringify({ id: '1', seriesId: '10', sequenceNumber: 1, events: [{ type: 'grid-ended-feed', includesFullState: true, seriesState: { valid: false, games: [{ id: 'bad', teams: [] }] } }] }));
+      assert(rep.invalidSessionsFiltered === 1 && rep.validGames.length === 0, 'Leaked invalid session');
+      return 'Filtered 1 invalid';
+    });
+    test('Unknown session validity classified separately and excluded', () => {
+      const rep = parseGridJsonl(JSON.stringify({ id: '1', seriesId: '10', sequenceNumber: 1, events: [{ type: 'grid-started-feed' }] }));
+      assert(rep.unknownSessionsFiltered === 1 && rep.invalidSessionsFiltered === 0 && rep.validGames.length === 0, 'Unknown misclassified');
+      return 'Filtered 1 unknown';
+    });
+    test('Partial seriesState merge preserves unmentioned games & fields', () => {
+      const merged = mergePartialState(
+        { valid: true, games: [{ id: 'g1', finished: false, teams: [{ id: 't1', score: 0, name: 'C9' }] }, { id: 'g2', finished: false }] },
+        { games: [{ id: 'g1', teams: [{ id: 't1', score: 1 }] }] }
+      );
+      assert(merged.games.length === 2 && merged.games[0].teams[0].score === 1 && merged.games[0].teams[0].name === 'C9', 'Partial merge deleted data!');
+      return 'Preserved g2 & team.name';
+    });
+    test('Explicit rollback (!) event drops rolled-back game cleanly', () => {
+      const rep = parseGridJsonl([
+        JSON.stringify({ id: '1', seriesId: '99', sequenceNumber: 1, events: [{ type: 'series-!started-game', target: { id: 'rb1' } }] }),
+        JSON.stringify({ id: '2', seriesId: '99', sequenceNumber: 2, events: [{ type: 'series-ended-game', includesFullState: true, seriesState: { valid: true, games: [{ id: 'rb1', teams: [] }, { id: 'ok1', teams: [] }] } }] })
+      ].join('\n'));
+      assert(rep.rollbacksDetected === 1 && rep.validGames.length === 1 && rep.validGames[0].gameId === 'ok1', 'Rollback failed');
+      return 'Dropped rb1, kept ok1';
+    });
+    test('Duplicate envelopes deduplicated by ID & (session, seq)', () => {
+      const line = JSON.stringify({ id: 'dup', seriesId: '1', sequenceNumber: 2, events: [{ type: 'player-killed-player' }] });
+      const rep = parseGridJsonl(line + '\n' + line);
+      assert(rep.duplicateEnvelopes === 1 && rep.totalEvents === 1, 'Duplicate not deduped');
+      return 'Deduped 1 envelope';
+    });
+    test('Truncated / malformed JSONL lines skipped safely', () => {
+      const rep = parseGridJsonl('{broken json\n' + JSON.stringify({ id: '1', seriesId: '1', sequenceNumber: 1, events: [] }));
+      assert(rep.truncatedLines === 1 && rep.totalEnvelopes === 1, 'Truncated broke parser');
+      return 'Skipped 1 truncated line';
+    });
+    test('Out-of-order & sequence gaps detected accurately', () => {
+      const rep = parseGridJsonl([
+        JSON.stringify({ id: '1', seriesId: '1', sequenceNumber: 1, events: [] }),
+        JSON.stringify({ id: '2', seriesId: '1', sequenceNumber: 4, events: [] }),
+        JSON.stringify({ id: '3', seriesId: '1', sequenceNumber: 3, events: [] })
+      ].join('\n'));
+      assert(rep.sequenceGaps === 2 && rep.outOfOrderCount === 1, `gaps=${rep.sequenceGaps}, ooo=${rep.outOfOrderCount}`);
+      return 'gaps=2, outOfOrder=1';
+    });
+    test('Missing timestamps & player substitutions tracked', () => {
+      const rep = parseGridJsonl(JSON.stringify({ id: '1', seriesId: '1', sequenceNumber: 1, occurredAt: null, events: [{ type: 'team-substituted-player', target: { id: 'p9' } }] }));
+      assert(rep.missingTimestamps === 1 && rep.substitutionsCount === 1, 'Tracking miss');
+      return 'noTs=1, subs=1';
+    });
+    test('Metadata-only CSV returns null metrics (never 0) & protectedData=true', () => {
+      const gRows = parseCsv('title,series_id,game_id,game_number,patch,team1_id,team1_name,team2_id,team2_name,team1_side,team2_side,winner_team_id,session_valid\nlol,1,g1,1,26.1,t1,A,t2,B,blue,red,t1,true\nlol,2,g2,1,26.1,t1,A,t2,B,blue,red,t2,false\nlol,3,g3,1,26.1,t1,A,t2,B,blue,red,,');
+      const live = buildDatasetFromGridMeta({ gamesRows: gRows, rosterRows: [] });
+      const m = computeTeamMetrics(live, 't1');
+      assert(live.modeLabel === DATASET_MODES.METADATA_ONLY && live.protectedData === true, 'Bad mode/flag');
+      assert(m.avgGd15 === null && m.firstDrakePct === null && m.baronConvPct === null && m.avgDurationMin === null, 'Fabricated 0!');
+      assert(live.diagnostics.invalidSessionsFiltered === 1 && live.diagnostics.unknownValidityFiltered === 1, 'Bad validity filter');
+      return 'gd15=null, drake=null, protected=true';
+    });
+    test('Health auditor labels truncated feeds INCOMPLETE FEED', () => {
+      const rep = parseGridJsonl('{bad\n' + JSON.stringify({ id: '1', seriesId: '1', sequenceNumber: 1, events: [{ type: 'series-ended-game', includesFullState: true, seriesState: { valid: true, games: [{ id: 'g1', teams: [] }] } }] }));
+      const h = auditGridFeedHealth(rep);
+      assert(h.mode === 'INCOMPLETE FEED' && h.score < 100, 'Did not flag incomplete feed');
+      return `${h.mode} · ${h.score}/100`;
+    });
+
+    // --- 6. EXPORTS, PRIVACY, PERSISTENCE & NULL-SAFE ANALYTICS (4) ---
+    cat('6. Privacy Guard, Exports & Persistence');
+    test('Metadata-only CSV/HTML exports emit N/A (never +null or null%)', () => {
+      const meta = buildDatasetFromGridMeta({
+        gamesRows: parseCsv('title,series_id,game_id,game_number,patch,team1_id,team1_name,team2_id,team2_name,team1_side,team2_side,winner_team_id,session_valid\nlol,1,g1,1,26.1,t1,Alpha,t2,Beta,blue,red,t1,true'),
+        rosterRows: parseCsv('title,series_id,game_id,team_id,player_id,player_name,character_name\nlol,1,g1,t1,p1,Mid,Azir')
+      });
+      const m1 = computeTeamMetrics(meta, 't1'), m2 = computeTeamMetrics(meta, 't2');
+      const html = exportWarRoomHtml({ teamA: meta.teams[0], teamB: meta.teams[1], metricsA: m1, metricsB: m2, mc: null, draftSeries: createDraftSeries({ blueTeamId: 't1', redTeamId: 't2' }), datasetMode: meta.modeLabel });
+      const csv = exportScoutingCsv('Alpha', m1, meta.modeLabel);
+      assert(!html.includes('+null') && !html.includes('null%') && html.includes('N/A') && csv.includes('"N/A"'), 'Null leaked into export!');
+      return 'HTML + CSV clean N/A';
+    });
+    test('BYOK Coach blocks outbound requests when protectedData=true', async () => {
+      const m1 = computeTeamMetrics(ds, ds.teams[0].id), m2 = computeTeamMetrics(ds, ds.teams[1].id);
+      const brief = await generateCoachingBrief({ teamA: ds.teams[0], teamB: ds.teams[1], metricsA: m1, metricsB: m2, mc: null, draftMode: 'hard', protectedData: true });
+      assert(brief.mode === 'local-privacy-guard', `Unexpected mode ${brief.mode}`);
+      return brief.mode;
+    });
+    test('URL hash share-state round-trips & Vault/Rift notes CRUD work', () => {
+      const s = createDraftSeries({ mode: 'hard', bestOf: 5, blueTeamId: ds.teams[0].id, redTeamId: ds.teams[1].id });
+      applyDraftAction(s, 'Azir');
+      const dec = decodeDraftHash(encodeDraftHash(s));
+      assert(dec && dec.current.blueBans[0] === 'Azir', 'Hash fail');
+      const n = addRiftNote({ gameId: '__t56__', sec: 120, x: 5000, y: 10000, text: 'Ward' });
+      assert(getNotesForGame('__t56__').some((x) => x.id === n.id), 'Note save fail');
+      deleteRiftNote(n.id);
+      const sv = saveSeriesSnapshot('__t56__', s, 'A', 'B');
+      assert(listSavedSeries().some((x) => x.id === sv.id), 'Vault fail');
+      deleteSavedSeries(sv.id);
+      return 'Hash + Notes + Vault OK';
+    });
+    test('Null-safe pair synergy, meta shift, exploits & champion resolver', () => {
+      const meta = buildDatasetFromGridMeta({
+        gamesRows: parseCsv('title,series_id,game_id,game_number,patch,team1_id,team1_name,team2_id,team2_name,team1_side,team2_side,winner_team_id,session_valid\nlol,1,g1,1,26.1,t1,A,t2,B,blue,red,t1,true\nlol,2,g2,1,26.1,t1,A,t2,B,blue,red,t1,true'),
+        rosterRows: parseCsv('title,series_id,game_id,team_id,player_id,player_name,character_name\nlol,1,g1,t1,p1,M,Azir\nlol,2,g2,t1,p1,M,Azir')
+      });
+      const ex = detectOpponentExploits(meta, 't1', computeTeamMetrics(meta, 't1'));
+      const syn = computePairSynergies(meta);
+      const ms = computeMetaShift(meta, '26.1', '26.2');
+      assert(Array.isArray(ex) && Array.isArray(syn.botDuos) && ms.available === false, 'Null-safe analytics failed');
+      assert(resolveChampId("K'Sante") === 'KSante' && resolveChampId("Kai'Sa") === 'KaiSa', 'Resolver fail');
+      return 'Exploits/Syn/Shift/Resolver OK';
+    });
+
+    // Wait for all sync/async test promises cleanly
+    const resolved = await Promise.all(results);
+    const passed = resolved.filter((r) => r.ok).length;
+    document.getElementById('summary').innerHTML = `<strong style="color:${passed === resolved.length ? '#22c55e' : '#f43f5e'}; font-size:16px;">${passed} / ${resolved.length} PASSED</strong>`;
+    let html = '', lastCat = '';
+    for (const r of resolved) {
+      if (r.cat !== lastCat) { html += `<div class="cat">${r.cat}</div>`; lastCat = r.cat; }
+      html += `<div class="row"><span><strong>${r.name}</strong> <span style="color:#64748b;">— ${r.detail}</span></span><span class="${r.ok ? 'pass' : 'fail'}">${r.ok ? 'PASS' : 'FAIL'}</span></div>`;
+    }
+    document.getElementById('results').innerHTML = html;
+    window.__testSummary = { passed, total: resolved.length, failed: resolved.filter((r) => !r.ok) };
+  </script>
+</body>
+</html>

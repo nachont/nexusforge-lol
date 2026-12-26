@@ -1,0 +1,23 @@
+# Sky's The Limit 2026 hackathon data: proprietary/licensed — NEVER commit!
+stl-hackathon-2026-grid-starter/
+*.csv
+*.db
+*.sqlite3
+.idea/
+*.zst
+*.jsonl
+*.parquet
+*.sqlite
+*.duckdb
+meta/
+val/
+lol/
+val-ability-supplements/
+data/grid-cache/
+
+# IDE & OS temporary noise (optional: remove .idea/ if you intentionally share project configs)
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

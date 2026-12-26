@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><title>Inspection evidence</title>
+<style>body{background:#071321;color:#e3efff;font:24px system-ui;margin:7%}strong,h2{color:#55d2ff}pre{background:#102337;padding:24px;font-size:20px;white-space:pre-wrap}</style>
+<strong>NEXUSFORGE / ENGINEERING NOTES</strong>
+<h1>WebStorm 2026.3.2 · Project Default</h1>
+<p>Offline inspection report excerpt · JSUnusedGlobalSymbols.xml</p>
+<pre>&lt;problems is_local_tool=&quot;true&quot;&gt;
+&lt;problem&gt;
+  &lt;file&gt;file://$PROJECT_DIR$/src/engines/statistical-confidence.js&lt;/file&gt;
+  &lt;line&gt;7&lt;/line&gt;
+  &lt;module&gt;nexusforge-lol&lt;/module&gt;
+  &lt;entry_point TYPE=&quot;file&quot; FQNAME=&quot;file://$PROJECT_DIR$/src/engines/statistical-confidence.js&quot; /&gt;
+  &lt;problem_class id=&quot;JSUnusedGlobalSymbols&quot; severity=&quot;WARNING&quot; attribute_key=&quot;WARNING_ATTRIBUTES&quot;&gt;Unused global symbol&lt;/problem_class&gt;
+  &lt;description&gt;Unused constant HALF_LIFE_OPTIONS&lt;/description&gt;
+  &lt;highlighted_element&gt;HALF_LIFE_OPTIONS&lt;/highlighted_element&gt;
+  &lt;language&gt;JavaScript&lt;/language&gt;
+  &lt;offset&gt;13&lt;/offset&gt;
+  &lt;length&gt;17&lt;/length&gt;
+&lt;/problem&gt;
+&lt;/problems&gt;</pre><h2>Follow-up in src/app.js</h2>
+<p>The recency selector now reads the shared half-life options.</p><pre>  halfLifeDays = HALF_LIFE_OPTIONS.find(o =&gt; o.id === e.target.value)?.days ?? 30;</pre>

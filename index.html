@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NexusForge v5 — Fearless Draft Intelligence &amp; Macro Scouting Studio</title>
+  <meta name="description" content="Privacy-first League of Legends Fearless Draft coaching platform with Bayesian confidence smoothing, bounded adversarial lookahead, Web Worker Bo5 Monte Carlo simulation, and streaming local GRID telemetry." />
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/layout.css" />
+  <link rel="stylesheet" href="./styles/draft.css" />
+<link rel="icon" href="data:,"></head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">NF</div>
+        <div>
+          <div class="brand-title">
+            NexusForge <span style="font-size:11px; opacity:0.65; font-weight:700;">v5</span>
+            <span class="pill pill-blue">Fearless Draft Bo5</span>
+            <span id="dataSourcePill" class="pill pill-gold">SYNTHETIC DEMO</span>
+            <span id="patchPill" class="pill">Data Dragon</span>
+          </div>
+          <div class="brand-sub">Evidence-Based LoL Coaching Studio · Bayesian Smoothing · Streaming GRID Engine · Local Privacy Guard</div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <select id="halfLifeSelect" class="select" aria-label="Recency half-life weighting" title="Recency decay half-life">
+          <option value="7">Half-life: 7d</option>
+          <option value="14">Half-life: 14d</option>
+          <option value="30" selected>Half-life: 30d</option>
+          <option value="60">Half-life: 60d</option>
+          <option value="all">All history</option>
+        </select>
+        <select id="teamASelect" class="select" aria-label="Blue Team"></select>
+        <span style="font-size:11.5px; color:var(--text-dim); font-weight:700;">VS</span>
+        <select id="teamBSelect" class="select" aria-label="Red Team"></select>
+        <button id="backToDemoBtn" class="btn btn-sm" style="display:none;">↺ Demo Data</button>
+        <button id="shortcutsBtn" class="btn btn-sm" title="Keyboard shortcuts (?)">?</button>
+        <button id="cmdBtn" class="btn btn-sm" title="Quick Search (Ctrl+K)">⌘K Palette</button>
+      </div>
+    </header>
+
+    <nav class="nav-tabs" role="tablist" aria-label="NexusForge workspaces">
+      <button class="nav-tab active" data-ws="warroom" role="tab" aria-selected="true">1. War-Room Overview</button>
+      <button class="nav-tab" data-ws="draft" role="tab" aria-selected="false">2. Fearless Draft Room</button>
+      <button class="nav-tab" data-ws="stress" role="tab" aria-selected="false">3. Bo5 Monte Carlo</button>
+      <button class="nav-tab" data-ws="rift" role="tab" aria-selected="false">4. Macro &amp; Rift Replay</button>
+      <button class="nav-tab" data-ws="scouting" role="tab" aria-selected="false">5. Team &amp; Player Dossiers</button>
+      <button class="nav-tab" data-ws="grid" role="tab" aria-selected="false">6. GRID Data Lab &amp; Export</button>
+    </nav>
+
+    <div id="privacyBanner" class="privacy-banner" role="status">
+      <strong>GRID License &amp; Privacy Guard Active:</strong> Local GRID data is processed exclusively inside your browser memory. External BYOK AI calls, shareable draft URL encoding, and persistent Vault storage of protected team/match data are automatically disabled.
+    </div>
+
+    <!-- WS 1: WAR-ROOM OVERVIEW -->
+    <section id="ws-warroom" class="workspace active">
+      <div class="grid-4" id="heroKpis" style="margin-bottom:16px;"></div>
+      <div class="grid-asym" style="margin-bottom:16px;">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Head-to-Head Macro Identity &amp; Provenance</div>
+            <button class="btn btn-primary btn-sm" data-goto="draft">Open draft →</button>
+            <button id="gameFourDemo" class="btn btn-primary btn-sm">Try Game 4 · 2–1 · 30 locked</button>
+          </div>
+          <div class="card-body" id="h2hBody"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Pre-Match AI Coach Brief</div>
+            <button id="refreshCoachBtn" class="btn btn-sm">Regenerate Brief</button>
+          </div>
+          <div class="card-body">
+            <div id="coachBriefMode" style="margin-bottom:8px;"></div>
+            <div id="coachBriefBody" style="font-size:12.8px; line-height:1.62; color:var(--text);"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:16px;">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Priority Target Bans vs Opponent (Bayesian Adjusted)</div>
+            <span class="pill pill-red">Beta-Binomial α=5, β=5</span>
+          </div>
+          <div style="overflow-x:auto;"><table class="data-table" id="overviewBanTable"></table></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Recent Series &amp; GRID Data Integrity</div>
+            <button class="btn btn-sm" data-goto="grid">Load Real GRID Files →</button>
+          </div>
+          <div id="recentSeriesList"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Automated Opponent Exploit Finder (Evidence-Backed)</div>
+            <span class="pill pill-gold">Skips N/A Telemetry</span>
+          </div>
+          <div id="exploitList"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Patch Meta Shift (26.1 → 26.2 Presence &amp; WR%)</div>
+            <span class="pill pill-blue">Rising / Falling</span>
+          </div>
+          <div style="overflow-x:auto;"><table class="data-table" id="metaShiftTable"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WS 2: FEARLESS DRAFT ROOM -->
+    <section id="ws-draft" class="workspace">
+      <div class="draft-banner">
+        <div>
+          <div id="draftTurnLabel" class="draft-turn blue">BLUE BAN 1 (BB1) — Game 1 / Bo5</div>
+          <div id="draftSubLabel" style="font-size:11.5px; color:var(--text-muted);">Hard Fearless: picked champions lock out for BOTH teams across remaining games.</div>
+        </div>
+        <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
+          <select id="fearlessModeSelect" class="select" aria-label="Fearless Draft Mode"></select>
+          <select id="bestOfSelect" class="select" aria-label="Series Format">
+            <option value="5">Bo5</option>
+            <option value="3">Bo3</option>
+            <option value="1">Bo1</option>
+          </select>
+          <span id="stageClockVal" class="stage-clock" title="Stage Draft Timer">30s</span>
+          <button id="stageClockBtn" class="btn btn-sm" title="Start / Pause 30s clock">▶ Clock</button>
+          <button id="coachModeBtn" class="btn btn-primary btn-sm" title="Open focused full-screen Coach Mode (C)">🎯 Coach Mode</button>
+          <button id="shareDraftBtn" class="btn btn-sm" title="Copy shareable draft URL">🔗 Share</button>
+          <button id="undoDraftBtn" class="btn btn-sm" title="Undo (Z)">↶ Undo</button>
+          <button id="redoDraftBtn" class="btn btn-sm">↷ Redo</button>
+          <button id="swapSidesBtn" class="btn btn-sm" title="Swap Blue/Red side selection">⇄ Swap Sides</button>
+          <button id="autoStepBtn" class="btn btn-sm">⚡ Auto-Pick Best</button>
+          <select id="gameWinner" class="select" aria-label="Game winner" hidden>
+            <option value="">Select winner…</option><option value="blue">Blue</option><option value="red">Red</option>
+          </select>
+          <button id="lockGameBtn" class="btn btn-primary btn-sm" disabled>Record result</button>
+          <button id="leaveDemo" class="btn btn-sm" hidden>Restore previous draft</button>
+          <button id="resetSeriesBtn" class="btn btn-danger btn-sm">Reset Series</button>
+        </div>
+      </div>
+
+      <div id="whatIfBanner" class="preview-banner" style="margin-bottom:12px;">
+        <div id="whatIfText" style="min-width:0;"></div>
+        <div style="display:flex; gap:6px; flex-shrink:0;">
+          <button id="commitPreviewBtn" class="btn btn-primary btn-sm">Commit Decision</button>
+          <button id="cancelPreviewBtn" class="btn btn-sm">Cancel Preview</button>
+        </div>
+      </div>
+
+      <div class="draft-layout">
+        <!-- BLUE SIDE -->
+        <div class="side-col">
+          <div class="side-hdr blue"><span id="blueHdrName">BLUE</span><span id="blueStyleTag" style="font-size:10px; opacity:0.85;">Pending</span></div>
+          <div class="ban-strip" id="blueBans"></div>
+          <div id="bluePicks" class="side-col"></div>
+          <div class="card">
+            <div class="card-body" style="padding:10px;">
+              <div style="font-size:10.5px; text-transform:uppercase; color:var(--text-dim); margin-bottom:4px;">Blue Damage Split</div>
+              <div id="blueDmgBar" class="dmg-bar"></div>
+              <div id="blueFlexNote" style="font-size:11px; color:var(--text-muted); margin-top:6px;">Flex ambiguity: 0</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CENTER: CHAMPION POOL + FUTURE IMPACT + RECS -->
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <div class="card">
+            <div class="card-head">
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;" id="roleFilterBar">
+                <button class="btn btn-sm active-toggle" data-role="ALL">ALL</button>
+                <button class="btn btn-sm" data-role="TOP">TOP</button>
+                <button class="btn btn-sm" data-role="JGL">JGL</button>
+                <button class="btn btn-sm" data-role="MID">MID</button>
+                <button class="btn btn-sm" data-role="ADC">ADC</button>
+                <button class="btn btn-sm" data-role="SUP">SUP</button>
+              </div>
+              <input id="champSearch" class="input" placeholder="Search champion..." style="width:170px;" />
+            </div>
+            <div id="champGrid" class="champ-grid"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Fearless Lookahead &amp; Recommendations</div>
+                <span id="recStepTag" class="pill pill-gold">BB1</span>
+              </div>
+              <div id="draftRecs" style="max-height:280px; overflow-y:auto;"></div>
+              <div id="lookaheadMetaNote" style="padding:6px 12px; font-size:10.5px; color:var(--text-dim); border-top:1px solid var(--border);"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">Composition Archetype Radar</div></div>
+              <div class="card-body" id="radarBox" style="padding:8px;"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Fearless Future Impact — 3-Strategy Comparison &amp; Non-Double-Counted Pool</div>
+              <span class="pill pill-blue">U(a) = Vcur + λ·Vfut − μ·Risk</span>
+            </div>
+            <div style="overflow-x:auto;"><table class="data-table" id="strategyCompareTable"></table></div>
+            <div style="overflow-x:auto; border-top:1px solid var(--border);"><table class="data-table" id="poolPressureTable"></table></div>
+          </div>
+
+          <div id="fearlessLockoutStrip" class="lockout-strip"></div>
+          <div id="metaPoolBar" class="grid-5"></div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Estimated Draft Advantage &amp; Rubric</div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <span id="draftGradeBlue" class="pill pill-blue">BLUE --</span>
+                <span id="draftGradeRed" class="pill pill-red">RED --</span>
+              </div>
+            </div>
+            <div class="card-body">
+              <div id="draftProbBar" style="height:14px; border-radius:999px; overflow:hidden; display:flex; background:var(--bg-inset); border:1px solid var(--border); margin-bottom:10px;"></div>
+              <div id="draftPillars" class="grid-3"></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Auditable Decision History <span id="decisionLogCount" class="pill">0</span></div>
+                <button id="exportDecisionsBtn" class="btn btn-sm">Export JSON</button>
+              </div>
+              <div style="padding:8px 12px; border-bottom:1px solid var(--border);">
+                <input id="coachNoteInput" class="input" placeholder="Optional coach note for next pick/ban..." style="width:100%;" />
+              </div>
+              <div id="decisionLogList" style="max-height:180px; overflow-y:auto;"></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Saved Bo5 Draft Vault (Browser-Local)</div>
+                <button id="saveSeriesBtn" class="btn btn-sm">💾 Save Current Series</button>
+              </div>
+              <div id="savedVaultList" style="max-height:220px; overflow-y:auto;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RED SIDE -->
+        <div class="side-col">
+          <div class="side-hdr red"><span id="redHdrName">RED</span><span id="redStyleTag" style="font-size:10px; opacity:0.85;">Pending</span></div>
+          <div class="ban-strip" id="redBans"></div>
+          <div id="redPicks" class="side-col"></div>
+          <div class="card">
+            <div class="card-body" style="padding:10px;">
+              <div style="font-size:10.5px; text-transform:uppercase; color:var(--text-dim); margin-bottom:4px;">Red Damage Split</div>
+              <div id="redDmgBar" class="dmg-bar"></div>
+              <div id="redFlexNote" style="font-size:11px; color:var(--text-muted); margin-top:6px;">Flex ambiguity: 0</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WS 3: BO5 MONTE CARLO STRESS TEST -->
+    <section id="ws-stress" class="workspace">
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-head">
+          <div class="card-title">Hard Fearless Bo5 Pool-Collapse Simulator (Web Worker)</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select id="mcIterations" class="select" aria-label="Simulation count">
+              <option value="500">500 Sims (Quick)</option>
+              <option value="2000" selected>2,000 Sims (Standard)</option>
+              <option value="5000">5,000 Sims (Advanced)</option>
+              <option value="10000">10,000 Sims (Research)</option>
+            </select>
+            <input id="mcSeedInput" class="input" type="number" value="2026" style="width:86px;" title="Deterministic PRNG seed" aria-label="Simulation seed" />
+            <select id="mcPoisonBan" class="select" aria-label="Optional Poison-Pill Ban"></select>
+            <button id="runMcBtn" class="btn btn-primary btn-sm">Run Simulation</button>
+            <button id="mcCancelBtn" class="btn btn-danger btn-sm" disabled>Cancel</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div id="mcDisclaimerBanner" style="font-size:11.5px; color:#fde68a; background:var(--gold-soft); border:1px solid rgba(245,158,11,0.3); padding:7px 11px; border-radius:6px; margin-bottom:12px;">
+            Estimated Draft Advantage — Experimental simulation (not a validated match prediction). Stops immediately at 3 wins; Game 4–5 stats are conditional on reaching each game.
+          </div>
+          <div id="mcProgressWrap" style="display:none; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted);"><span id="mcProgressLabel">Running in Web Worker…</span><span id="mcProgressPct">0%</span></div>
+            <div class="progress-track"><div id="mcProgressFill" class="progress-fill"></div></div>
+          </div>
+          <div class="grid-3" id="mcKpis" style="margin-bottom:16px;"></div>
+          <div class="grid-2" style="margin-bottom:14px;">
+            <div class="card"><div class="card-head"><div class="card-title">Conditional Win-Rate Curve (G1 → G5)</div></div><div class="card-body" id="mcCurveBox"></div></div>
+            <div class="card"><div class="card-head"><div class="card-title">Series Score Distribution (3–0 to 0–3)</div></div><div class="card-body" id="mcOutcomeBox"></div></div>
+          </div>
+          <div class="card"><div class="card-head"><div class="card-title">Poison-Pill Comfort Ban ROI</div></div><div style="overflow-x:auto;"><table class="data-table" id="poisonTable"></table></div></div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:16px;">
+        <div class="card"><div class="card-head"><div class="card-title" id="heatTitleA">Team A Role Collapse Risk %</div></div><div style="padding:12px; overflow-x:auto;" id="heatTableA"></div></div>
+        <div class="card"><div class="card-head"><div class="card-title" id="heatTitleB">Team B Role Collapse Risk %</div></div><div style="padding:12px; overflow-x:auto;" id="heatTableB"></div></div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-head">
+          <div class="card-title">Historical audit · Series holdout vs 50% baseline</div>
+          <span id="calibBadge" class="pill pill-gold">Experimental</span>
+        </div>
+        <div class="card-body">
+          <div id="calibSummary" style="font-size:12px; color:var(--text-muted); margin-bottom:10px;"></div>
+          <div style="overflow-x:auto;"><table class="data-table" id="calibTable"></table></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Full 5-Game Hard Fearless Script Simulator (Game 1 → Game 5)</div>
+          <button id="simFullBo5Btn" class="btn btn-primary btn-sm">Simulate Full Bo5 Script</button>
+        </div>
+        <div style="overflow-x:auto;" id="bo5ScriptBox"></div>
+      </div>
+    </section>
+
+    <!-- WS 4: MACRO SCOUTING & RIFT REPLAY -->
+    <section id="ws-rift" class="workspace">
+      <div class="grid-asym">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Summoner's Rift Tactical Telemetry (14,870 × 14,870)</div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-sm active-toggle" data-layer="heat">Heatmap</button>
+              <button class="btn btn-sm active-toggle" data-layer="paths">Jungle Path</button>
+              <button class="btn btn-sm active-toggle" data-layer="objectives">Objectives</button>
+              <button class="btn btn-sm active-toggle" data-layer="kills">Kills</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding:12px;">
+            <div style="position:relative; width:100%; max-width:580px; margin:0 auto;">
+              <canvas id="riftCanvas" width="580" height="580" style="width:100%; display:block; border-radius:8px; border:1px solid var(--border); cursor:crosshair;"></canvas>
+              <div id="riftTooltip" class="rift-tooltip"></div>
+            </div>
+            <div style="display:flex; align-items:center; gap:10px; margin-top:12px;">
+              <button id="replayPlayBtn" class="btn btn-primary btn-sm">▶ Play</button>
+              <input id="replaySlider" type="range" min="0" max="2400" value="2400" style="flex:1; accent-color:var(--c9-blue);" />
+              <span id="replayClock" style="font-family:var(--font-mono); font-size:12px; min-width:52px; text-align:right;">40:00</span>
+            </div>
+            <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+              <div style="font-size:11.5px; color:var(--text-muted); margin-bottom:6px;">Click anywhere on the Rift canvas to pin a VOD-review note at the current clock (exported to War-Room HTML):</div>
+              <div id="riftNotesList" style="max-height:110px; overflow-y:auto;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:14px;">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Select Match Replay</div>
+              <select id="replayGameSelect" class="select" style="max-width:260px;"></select>
+            </div>
+            <div class="card-body" id="goldChartBox"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><div class="card-title">GRID Event Stream (Synced to Clock)</div><span id="evtCountPill" class="pill pill-blue">0 events</span></div>
+            <div id="eventFeed" style="max-height:290px; overflow-y:auto;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WS 5: TEAM & PLAYER DOSSIERS -->
+    <section id="ws-scouting" class="workspace">
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-head">
+          <div class="card-title">Roster Scouting Dossier (Bayesian Smoothed &amp; Recency-Weighted)</div>
+          <select id="dossierTeamSelect" class="select"></select>
+        </div>
+        <div style="overflow-x:auto;"><table class="data-table" id="playerTable"></table></div>
+      </div>
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-head">
+          <div class="card-title">Champion Pool Depth, Observed vs Adjusted WR%, Confidence &amp; Role Source</div>
+          <input id="poolFilter" class="input" placeholder="Filter champion / role..." />
+        </div>
+        <div style="overflow-x:auto; max-height:380px;"><table class="data-table" id="champPoolTable"></table></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><div class="card-title">Bot-Lane Duo (ADC + SUP) 2v2 Synergies</div></div>
+          <div style="overflow-x:auto;"><table class="data-table" id="botDuoTable"></table></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div class="card-title">Mid-Jungle 2v2 Synergies</div></div>
+          <div style="overflow-x:auto;"><table class="data-table" id="midJglDuoTable"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WS 6: GRID DATA LAB & EXPORT -->
+    <section id="ws-grid" class="workspace">
+      <div class="grid-2" style="margin-bottom:16px;">
+        <div class="card">
+          <div class="card-head"><div class="card-title">Local Streaming GRID Data Loader (Zero Redistribution)</div><span class="pill pill-green">Streaming Zstd</span></div>
+          <div class="card-body">
+            <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px; font-size:11.5px; color:var(--text-muted);">
+              <label for="zstMaxMb">Max decompressed stream (MB):</label>
+              <input id="zstMaxMb" class="input" type="number" min="20" max="2048" value="250" style="width:82px;" />
+              <button id="zstCancelBtn" class="btn btn-danger btn-sm" disabled>Cancel Stream</button>
+            </div>
+            <div id="gridDropZone" class="drop-zone">
+              <div style="font-weight:700; font-size:13.5px; margin-bottom:4px;">Drop local GRID <code>events_*_grid.jsonl.zst</code>, <code>.jsonl</code>, or <code>meta/*.csv</code></div>
+              <div style="font-size:11.5px; color:var(--text-muted);">Incremental chunked <code>fzstd</code> decompression + streaming UTF-8 JSONL reducer. Metadata-only imports report missing telemetry explicitly as <code>N/A</code>. Nothing is uploaded.</div>
+              <input id="gridFileInput" type="file" multiple accept=".zst,.csv,.jsonl,.json,.txt" style="display:none;" />
+            </div>
+            <div id="zstProgressWrap" style="display:none; margin-top:10px;">
+              <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted);"><span id="zstProgressLabel">Streaming…</span><span id="zstProgressPct">0%</span></div>
+              <div class="progress-track"><div id="zstProgressFill" class="progress-fill"></div></div>
+            </div>
+            <div id="gridAuditReport" style="margin-top:12px;"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">Coaching War-Room Export Center</div></div>
+          <div class="card-body">
+            <p style="margin-top:0; font-size:12.5px; color:var(--text-muted);">Export complete provenance-tagged pre-match dossiers directly from the active Fearless Draft &amp; scouting engine.</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
+              <button id="exportHtmlBtn" class="btn btn-primary btn-sm">Download War-Room HTML</button>
+              <button id="exportJsonBtn" class="btn btn-sm">Download Draft JSON</button>
+              <button id="exportCsvBtn" class="btn btn-sm">Download Scouting CSV</button>
+            </div>
+            <div style="border-top:1px solid var(--border); padding-top:14px;">
+              <div style="font-weight:700; font-size:12.5px; margin-bottom:8px;">Optional BYOK AI Coach Router (Disabled on Protected GRID Data)</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+                <input id="byokUrl" class="input" placeholder="https://api.openai.com/v1" />
+                <input id="byokModel" class="input" placeholder="gpt-4o-mini" />
+              </div>
+              <div style="display:flex; gap:8px;">
+                <input id="byokKey" class="input" type="password" placeholder="Optional API key (localStorage only)" style="flex:1;" />
+                <button id="saveByokBtn" class="btn btn-sm">Save</button>
+                <button id="clearByokBtn" class="btn btn-danger btn-sm">Clear</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Engine Integrity Self-Test (12 Quick In-App Checks)</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <a href="./tests/runner.html" class="btn btn-sm" style="text-decoration:none;">Open Full 57-Test Suite ↗</a>
+            <button id="runBenchBtn" class="btn btn-sm">Run Perf Bench</button>
+            <button id="runSelfTestBtn" class="btn btn-primary btn-sm">Run Self-Test</button>
+          </div>
+        </div>
+        <div id="selfTestResults"></div>
+        <div id="benchResults" style="border-top:1px solid var(--border);"></div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div>NexusForge v5 · MIT Open Source · Built for <strong>Cloud9 x JetBrains: Sky's The Limit Hackathon 2026</strong> (Category 2: League of Legends).</div>
+      <div>NexusForge isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. Demo dataset is 100% synthetic (zero GRID data redistributed).</div>
+    </footer>
+  </div>
+
+  <!-- Unified Full-Screen Coach Mode Overlay -->
+  <div id="coachOverlay" class="coach-overlay" role="dialog" aria-modal="true" aria-label="Unified Coach Mode">
+    <div class="coach-hdr">
+      <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+        <span id="coachModeBadge" class="pill pill-gold">HARD FEARLESS</span>
+        <strong id="coachSeriesTitle" style="font-size:15px;">GAME 1/5 · SCORE 0–0</strong>
+        <span id="coachActiveTurn" class="pill pill-blue">BLUE BAN 1</span>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <button id="coachClockBtn" class="btn btn-sm">▶ Clock</button>
+        <div id="coachClockVal" class="coach-clock">00:30</div>
+        <button id="exitCoachBtn" class="btn btn-danger btn-sm">Exit Coach Mode</button>
+      </div>
+    </div>
+
+    <div class="coach-grid">
+      <div class="coach-col">
+        <div style="font-size:11px; text-transform:uppercase; font-weight:800; color:var(--cyan);">Our Team &amp; Pool</div>
+        <div id="coachOurTeam"></div>
+        <div style="font-size:11px; text-transform:uppercase; font-weight:800; color:var(--text-dim); margin-top:8px;">Remaining Viable Pool</div>
+        <div id="coachPoolSummary"></div>
+      </div>
+
+      <div class="coach-col">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div style="font-size:11px; text-transform:uppercase; font-weight:800; color:var(--warning);">Top 3 Strategic Recommendations</div>
+          <span class="pill">Click card to commit</span>
+        </div>
+        <div id="coachTopRecs" style="display:flex; flex-direction:column; gap:8px;"></div>
+        <div style="font-size:11px; text-transform:uppercase; font-weight:800; color:var(--text-dim); margin-top:6px;">Side-by-Side Strategy Comparison</div>
+        <div id="coachStratCards" class="grid-3"></div>
+        <input id="coachOverrideNote" class="input" placeholder="Optional coach override reason / tactical note..." style="margin-top:auto;" />
+      </div>
+
+      <div class="coach-col">
+        <div style="font-size:11px; text-transform:uppercase; font-weight:800; color:var(--red);">Opponent Threats &amp; Responses</div>
+        <div id="coachOppTeam"></div>
+        <div style="font-size:11px; text-transform:uppercase; font-weight:800; color:var(--text-dim); margin-top:8px;">Likely Enemy Responses</div>
+        <div id="coachOppResponses"></div>
+      </div>
+    </div>
+
+    <div class="coach-foot">
+      <div id="coachFootSummary" style="font-size:12px; color:var(--text-muted);"></div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button id="coachUndoBtn" class="btn btn-sm">↶ Undo</button>
+        <button id="coachRedoBtn" class="btn btn-sm">↷ Redo</button>
+        <button id="coachCommitBtn" class="btn btn-primary btn-sm">Commit #1 Action</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ctrl+K Command Palette -->
+  <div id="cmdModal" class="cmd-backdrop" role="dialog" aria-modal="true" aria-label="Quick command palette">
+    <div class="cmd-box">
+      <input id="cmdInput" class="cmd-input" placeholder="Jump to workspace, champion, or action..." />
+      <div id="cmdList" class="cmd-list"></div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div id="shortcutsModal" class="cmd-backdrop" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+    <div class="cmd-box" style="padding:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <strong style="font-size:14.5px;">Keyboard Shortcuts</strong>
+        <button id="closeShortcutsBtn" class="btn btn-sm">Close</button>
+      </div>
+      <table class="data-table">
+        <tbody>
+          <tr><td><code>Ctrl + K</code></td><td>Open Command &amp; Champion Palette</td></tr>
+          <tr><td><code>1 – 6</code></td><td>Switch workspaces (1 War-Room → 6 GRID Lab)</td></tr>
+          <tr><td><code>C</code></td><td>Open / Close full-screen Coach Mode</td></tr>
+          <tr><td><code>Z</code> / <code>Y</code></td><td>Undo / Redo pick or ban in Fearless Draft Room</td></tr>
+          <tr><td><code>S</code></td><td>Swap Blue / Red side selection in Draft Room</td></tr>
+          <tr><td><code>Space</code></td><td>Play / Pause Summoner's Rift replay</td></tr>
+          <tr><td><code>?</code></td><td>Toggle this shortcuts guide</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+name: NexusForge CI & GRID License-Leak Guard
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  license-guard:
+    name: GRID License-Leak Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail if proprietary GRID data files are committed
+        run: |
+          LEAKS=$(git ls-files | grep -Ei '\.(csv|db|sqlite3|zst|jsonl|parquet|sqlite|duckdb)$|stl-hackathon-2026-grid-starter|^meta/|^val/|^lol/|^data/grid-cache/' || true)
+          if [ -n "$LEAKS" ]; then
+            echo "::error::Proprietary GRID data files detected in git tree!"
+            echo "$LEAKS"
+            exit 1
+          fi
+          echo "PASS: Zero proprietary GRID data files in repository."
+      - name: Verify no static HTML/JS embeds forbidden GRID extracts
+        run: |
+          if git grep -En "stl-hackathon-2026-grid-starter.*\.zst|events_[0-9]+_grid\.jsonl" -- '*.js' '*.html' ':!tests/' ':!src/engines/'; then
+            echo "::error::Reference to specific proprietary GRID feed path found in app code!"
+            exit 1
+          fi
+          echo "PASS: Clean static allowlist."
+
+  js-engine-tests:
+    name: JS Engine Smoke Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tests/node-smoke.mjs
+      - run: node tests/lookahead.mjs
+      - run: node tests/privacy.mjs
+      - run: node tests/pool.mjs
+      - run: node tests/series.mjs
+      - run: node tests/simulation.mjs
+      - run: node tests/holdout.mjs
+      - run: node tests/scouting.mjs
+      - run: node tests/integrity.mjs
+      - run: node tests/hardening.mjs
+      - run: npm install --no-save --ignore-scripts playwright@1.62.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/coach.cjs
+
+  python-etl-tests:
+    name: Python ETL Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install zstandard==0.26.0
+      - run: python -m unittest discover -s tools/tests -v
