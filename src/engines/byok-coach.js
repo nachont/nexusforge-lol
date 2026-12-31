@@ -26,6 +26,17 @@ export function saveCoachProfile(prof) {
   }
 }
 
+export function isAllowedByokUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.username || u.password) return false;
+    if (u.protocol === 'https:') return true;
+    return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]');
+  } catch {
+    return false;
+  }
+}
+
 export async function generateCoachingBrief({ teamA, teamB, metricsA, metricsB, mc, draftMode, protectedData = true }) {
   const prof = loadCoachProfile();
   const gdA = formatMetric(metricsA.provenance?.gd15, '', true);
@@ -42,7 +53,9 @@ export async function generateCoachingBrief({ teamA, teamB, metricsA, metricsB, 
     poisonPills: (mc?.poisonPills || []).slice(0, 3)
   };
 
-  if (protectedData === false && prof?.baseUrl && prof?.model && prof?.apiKey) {
+  const hasCreds = Boolean(prof?.baseUrl && prof?.model && prof?.apiKey);
+  const blockedInsecureUrl = protectedData === false && hasCreds && !isAllowedByokUrl(prof.baseUrl);
+  if (protectedData === false && hasCreds && !blockedInsecureUrl) {
     try {
       const res = await fetch(`${prof.baseUrl}/chat/completions`, {
         method: 'POST',
@@ -80,7 +93,9 @@ export async function generateCoachingBrief({ teamA, teamB, metricsA, metricsB, 
     ? `• **Primary Target Ban:** Ban **${topBan.name}** (${topBan.role}, obs ${topBan.winRate === null ? 'N/A' : `${topBan.winRate}%`} → **${topBan.adjWinRate == null ? 'N/A' : topBan.adjWinRate + '%'} adj**, ${topBan.confidence} conf, ${topBan.games}g, priority **${topBan.priority}**).`
     : `• **Primary Target Ban:** N/A (no champion history found for ${teamB.tag}).`;
 
-  const mcBullet = `• **Fearless Series Outlook (Experimental):** ${mc?.iterations ?? 1000} sims estimate **${teamA.tag} ${mc?.teamA.seriesWinPct == null ? 'N/A' : mc?.teamA.seriesWinPct + '%'}** vs **${teamB.tag} ${mc?.teamB.seriesWinPct == null ? 'N/A' : mc?.teamB.seriesWinPct + '%'}** (SE ±${mc?.samplingSePct == null ? 'N/A' : mc?.samplingSePct + '%'}). ${pill ? `Poison-pill ban **${pill.champId}** targets ${teamB.tag}'s ${pill.role} pool (${pill.oppPoolSize} comfort picks).` : ''}`;
+  const mcBullet = mc
+    ? `• **Fearless Series Outlook (Experimental):** ${mc.iterations ?? 'N/A'} sims estimate **${teamA.tag} ${mc.teamA?.seriesWinPct == null ? 'N/A' : mc.teamA.seriesWinPct + '%'}** vs **${teamB.tag} ${mc.teamB?.seriesWinPct == null ? 'N/A' : mc.teamB.seriesWinPct + '%'}** (SE ±${mc.samplingSePct == null ? 'N/A' : mc.samplingSePct + '%'}). ${pill ? `Poison-pill ban **${pill.champId}** targets ${teamB.tag}'s ${pill.role} pool (${pill.oppPoolSize} comfort picks).` : ''}`
+    : `• **Fearless Series Outlook (Experimental):** **N/A** (simulation not run, incompatible, or incomplete team pools).`;
 
   const closeBullet = (metricsA.baronConvPct !== null && metricsB.baronConvPct !== null)
     ? `• **Objective Closing:** ${teamA.tag} converts Baron ${bcA} vs ${teamB.tag} ${bcB}. Secure vision 45s before Nashor spawn.`
@@ -89,6 +104,7 @@ export async function generateCoachingBrief({ teamA, teamB, metricsA, metricsB, 
   return {
     mode: protectedData ? 'local-privacy-guard' : 'deterministic',
     model: protectedData ? 'Local Deterministic Coach (GRID Privacy Guard Active)' : 'NexusForge Deterministic Coach v5.0',
+    ...(blockedInsecureUrl ? { blockedReason: 'insecure-url' } : {}),
     text: [tempoBullet, banBullet, mcBullet, closeBullet].join('\n\n')
   };
 }

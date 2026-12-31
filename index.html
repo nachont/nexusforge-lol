@@ -19,7 +19,7 @@
             NexusForge <span style="font-size:11px; opacity:0.65; font-weight:700;">v5</span>
             <span class="pill pill-blue">Fearless Draft Bo5</span>
             <span id="dataSourcePill" class="pill pill-gold">SYNTHETIC DEMO</span>
-            <span id="patchPill" class="pill">Data Dragon</span>
+            <span id="patchPill" class="pill" title="Curated analytics champions vs optional Riot Data Dragon portrait catalog">64 Curated</span>
           </div>
           <div class="brand-sub">Evidence-Based LoL Coaching Studio · Bayesian Smoothing · Streaming GRID Engine · Local Privacy Guard</div>
         </div>
@@ -43,12 +43,12 @@
     </header>
 
     <nav class="nav-tabs" role="tablist" aria-label="NexusForge workspaces">
-      <button class="nav-tab active" data-ws="warroom" role="tab" aria-selected="true">1. War-Room Overview</button>
-      <button class="nav-tab" data-ws="draft" role="tab" aria-selected="false">2. Fearless Draft Room</button>
-      <button class="nav-tab" data-ws="stress" role="tab" aria-selected="false">3. Bo5 Monte Carlo</button>
-      <button class="nav-tab" data-ws="rift" role="tab" aria-selected="false">4. Macro &amp; Rift Replay</button>
-      <button class="nav-tab" data-ws="scouting" role="tab" aria-selected="false">5. Team &amp; Player Dossiers</button>
-      <button class="nav-tab" data-ws="grid" role="tab" aria-selected="false">6. GRID Data Lab &amp; Export</button>
+      <button id="tab-warroom" class="nav-tab active" data-ws="warroom" role="tab" aria-selected="true" aria-controls="ws-warroom">1. War-Room Overview</button>
+      <button id="tab-draft" class="nav-tab" data-ws="draft" role="tab" aria-selected="false" aria-controls="ws-draft">2. Fearless Draft Room</button>
+      <button id="tab-stress" class="nav-tab" data-ws="stress" role="tab" aria-selected="false" aria-controls="ws-stress">3. Bo5 Monte Carlo</button>
+      <button id="tab-rift" class="nav-tab" data-ws="rift" role="tab" aria-selected="false" aria-controls="ws-rift">4. Macro &amp; Rift Replay</button>
+      <button id="tab-scouting" class="nav-tab" data-ws="scouting" role="tab" aria-selected="false" aria-controls="ws-scouting">5. Team &amp; Player Dossiers</button>
+      <button id="tab-grid" class="nav-tab" data-ws="grid" role="tab" aria-selected="false" aria-controls="ws-grid">6. GRID Data Lab &amp; Export</button>
     </nav>
 
     <div id="privacyBanner" class="privacy-banner" role="status">
@@ -56,7 +56,7 @@
     </div>
 
     <!-- WS 1: WAR-ROOM OVERVIEW -->
-    <section id="ws-warroom" class="workspace active">
+    <section id="ws-warroom" class="workspace active" role="tabpanel" aria-labelledby="tab-warroom">
       <div class="grid-4" id="heroKpis" style="margin-bottom:16px;"></div>
       <div class="grid-asym" style="margin-bottom:16px;">
         <div class="card">
@@ -83,7 +83,7 @@
         <div class="card">
           <div class="card-head">
             <div class="card-title">Priority Target Bans vs Opponent (Bayesian Adjusted)</div>
-            <span class="pill pill-red">Beta-Binomial α=5, β=5</span>
+            <span class="pill pill-red" title="Beta-Binomial smoothing (α=5, β=5) prevents tiny 1–4 game samples from displaying raw 100% win rates">Small-sample adjusted</span>
           </div>
           <div style="overflow-x:auto;"><table class="data-table" id="overviewBanTable"></table></div>
         </div>
@@ -115,10 +115,10 @@
     </section>
 
     <!-- WS 2: FEARLESS DRAFT ROOM -->
-    <section id="ws-draft" class="workspace">
+    <section id="ws-draft" class="workspace" role="tabpanel" aria-labelledby="tab-draft">
       <div class="draft-banner">
         <div>
-          <div id="draftTurnLabel" class="draft-turn blue">BLUE BAN 1 (BB1) — Game 1 / Bo5</div>
+          <div id="draftTurnLabel" class="draft-turn blue" aria-live="polite">BLUE BAN 1 (BB1) — Game 1 / Bo5</div>
           <div id="draftSubLabel" style="font-size:11.5px; color:var(--text-muted);">Hard Fearless: picked champions lock out for BOTH teams across remaining games.</div>
         </div>
         <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
@@ -144,6 +144,10 @@
           <button id="resetSeriesBtn" class="btn btn-danger btn-sm">Reset Series</button>
         </div>
       </div>
+
+      <div id="ironmanCatalogWarn" role="status" aria-live="polite" hidden style="margin-bottom:12px; padding:8px 12px; border-radius:8px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.12); color:#fde68a; font-size:12px; font-weight:600;"></div>
+      <div id="partialHistoryBanner" role="status" aria-live="polite" hidden style="margin-bottom:12px; padding:8px 12px; border-radius:8px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.12); color:#fde68a; font-size:12px; font-weight:600;"></div>
+      <div id="partialCatalogBanner" role="status" aria-live="polite" hidden style="margin-bottom:12px; padding:8px 12px; border-radius:8px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.12); color:#fde68a; font-size:12px; font-weight:600;"></div>
 
       <div id="whatIfBanner" class="preview-banner" style="margin-bottom:12px;">
         <div id="whatIfText" style="min-width:0;"></div>
@@ -173,14 +177,14 @@
           <div class="card">
             <div class="card-head">
               <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;" id="roleFilterBar">
-                <button class="btn btn-sm active-toggle" data-role="ALL">ALL</button>
-                <button class="btn btn-sm" data-role="TOP">TOP</button>
-                <button class="btn btn-sm" data-role="JGL">JGL</button>
-                <button class="btn btn-sm" data-role="MID">MID</button>
-                <button class="btn btn-sm" data-role="ADC">ADC</button>
-                <button class="btn btn-sm" data-role="SUP">SUP</button>
+                <button class="btn btn-sm active-toggle" data-role="ALL" aria-pressed="true">ALL</button>
+                <button class="btn btn-sm" data-role="TOP" aria-pressed="false">TOP</button>
+                <button class="btn btn-sm" data-role="JGL" aria-pressed="false">JGL</button>
+                <button class="btn btn-sm" data-role="MID" aria-pressed="false">MID</button>
+                <button class="btn btn-sm" data-role="ADC" aria-pressed="false">ADC</button>
+                <button class="btn btn-sm" data-role="SUP" aria-pressed="false">SUP</button>
               </div>
-              <input id="champSearch" class="input" placeholder="Search champion..." style="width:170px;" />
+              <input id="champSearch" class="input" aria-label="Search champion" placeholder="Search champion..." style="width:170px;" />
             </div>
             <div id="champGrid" class="champ-grid"></div>
           </div>
@@ -207,6 +211,17 @@
             </div>
             <div style="overflow-x:auto;"><table class="data-table" id="strategyCompareTable"></table></div>
             <div style="overflow-x:auto; border-top:1px solid var(--border);"><table class="data-table" id="poolPressureTable"></table></div>
+            <div style="padding:10px 12px; border-top:1px solid var(--border);">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                <div style="font-size:11.5px; font-weight:700; color:var(--text);">Compare Two Legal Alternatives (Role Deltas &amp; Enemy Responses)</div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                  <select id="compareAltA" class="select" aria-label="Alternative A champion"></select>
+                  <span style="font-size:11px; color:var(--text-dim); font-weight:700;">VS</span>
+                  <select id="compareAltB" class="select" aria-label="Alternative B champion"></select>
+                </div>
+              </div>
+              <div style="overflow-x:auto;" id="altCompareBox"></div>
+            </div>
           </div>
 
           <div id="fearlessLockoutStrip" class="lockout-strip"></div>
@@ -233,7 +248,7 @@
                 <button id="exportDecisionsBtn" class="btn btn-sm">Export JSON</button>
               </div>
               <div style="padding:8px 12px; border-bottom:1px solid var(--border);">
-                <input id="coachNoteInput" class="input" placeholder="Optional coach note for next pick/ban..." style="width:100%;" />
+                <input id="coachNoteInput" class="input" aria-label="Optional coach note for next pick or ban" placeholder="Optional coach note for next pick/ban..." style="width:100%;" />
               </div>
               <div id="decisionLogList" style="max-height:180px; overflow-y:auto;"></div>
             </div>
@@ -264,7 +279,7 @@
     </section>
 
     <!-- WS 3: BO5 MONTE CARLO STRESS TEST -->
-    <section id="ws-stress" class="workspace">
+    <section id="ws-stress" class="workspace" role="tabpanel" aria-labelledby="tab-stress">
       <div class="card" style="margin-bottom:16px;">
         <div class="card-head">
           <div class="card-title">Hard Fearless Bo5 Pool-Collapse Simulator (Web Worker)</div>
@@ -324,16 +339,17 @@
     </section>
 
     <!-- WS 4: MACRO SCOUTING & RIFT REPLAY -->
-    <section id="ws-rift" class="workspace">
+    <section id="ws-rift" class="workspace" role="tabpanel" aria-labelledby="tab-rift">
+      <div id="replayEvidenceBanner" role="region" aria-label="Macro evidence trace" aria-live="polite" style="display:none; margin-bottom:14px; padding:10px 14px; border-radius:8px; background:rgba(0,174,239,0.1); border:1px solid rgba(0,174,239,0.35); font-size:12px;"></div>
       <div class="grid-asym">
         <div class="card">
           <div class="card-head">
             <div class="card-title">Summoner's Rift Tactical Telemetry (14,870 × 14,870)</div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button class="btn btn-sm active-toggle" data-layer="heat">Heatmap</button>
-              <button class="btn btn-sm active-toggle" data-layer="paths">Jungle Path</button>
-              <button class="btn btn-sm active-toggle" data-layer="objectives">Objectives</button>
-              <button class="btn btn-sm active-toggle" data-layer="kills">Kills</button>
+              <button class="btn btn-sm active-toggle" data-layer="heat" aria-pressed="true">Heatmap</button>
+              <button class="btn btn-sm active-toggle" data-layer="paths" aria-pressed="true">Jungle Path</button>
+              <button class="btn btn-sm active-toggle" data-layer="objectives" aria-pressed="true">Objectives</button>
+              <button class="btn btn-sm active-toggle" data-layer="kills" aria-pressed="true">Kills</button>
             </div>
           </div>
           <div class="card-body" style="padding:12px;">
@@ -343,7 +359,7 @@
             </div>
             <div style="display:flex; align-items:center; gap:10px; margin-top:12px;">
               <button id="replayPlayBtn" class="btn btn-primary btn-sm">▶ Play</button>
-              <input id="replaySlider" type="range" min="0" max="2400" value="2400" style="flex:1; accent-color:var(--c9-blue);" />
+              <input id="replaySlider" type="range" min="0" max="2400" value="2400" aria-label="Replay timeline position in seconds" style="flex:1; accent-color:var(--c9-blue);" />
               <span id="replayClock" style="font-family:var(--font-mono); font-size:12px; min-width:52px; text-align:right;">40:00</span>
             </div>
             <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
@@ -355,11 +371,33 @@
 
         <div style="display:flex; flex-direction:column; gap:14px;">
           <div class="card">
-            <div class="card-head">
+            <div class="card-head" style="flex-wrap:wrap; gap:8px;">
               <div class="card-title">Select Match Replay</div>
-              <select id="replayGameSelect" class="select" style="max-width:260px;"></select>
+              <select id="replayGameSelect" class="select" aria-label="Select match replay game" style="max-width:260px;"></select>
+            </div>
+            <div id="replayPager" hidden style="display:none; align-items:center; justify-content:space-between; gap:6px; padding:6px 12px; border-bottom:1px solid var(--border); flex-wrap:wrap; font-size:11px;">
+              <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                <button type="button" id="replayPrevPageBtn" class="btn btn-sm" aria-label="Previous replay page">← Prev</button>
+                <span id="replayPageStatus" aria-live="polite" style="color:var(--text-muted); font-family:var(--font-mono); white-space:nowrap;"></span>
+                <button type="button" id="replayNextPageBtn" class="btn btn-sm" aria-label="Next replay page">Next →</button>
+              </div>
+              <div style="display:flex; align-items:center; gap:4px;">
+                <label for="replayJumpInput" style="color:var(--text-dim); font-size:10.5px;">Go to #</label>
+                <input id="replayJumpInput" type="number" min="1" step="1" inputmode="numeric" aria-label="Go to match number" class="select" style="width:72px; padding:3px 6px; font-size:11px; font-family:var(--font-mono);" />
+                <button type="button" id="replayJumpBtn" class="btn btn-sm" aria-label="Open match number">Go</button>
+              </div>
             </div>
             <div class="card-body" id="goldChartBox"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Pre-Objective 45s Event Windows</div>
+              <span id="preObjCoveragePill" class="pill pill-gold">N/A</span>
+            </div>
+            <div id="preObjJumpStatus" aria-live="polite" style="padding:4px 12px 0; font-size:10.5px; color:var(--text-dim);"></div>
+            <div id="preObjWindows" style="max-height:250px; overflow-y:auto;"></div>
+            <div id="seriesPreObjSummary" style="padding:8px 12px; border-top:1px solid var(--border); font-size:11px; color:var(--text-muted);"></div>
           </div>
 
           <div class="card">
@@ -371,18 +409,18 @@
     </section>
 
     <!-- WS 5: TEAM & PLAYER DOSSIERS -->
-    <section id="ws-scouting" class="workspace">
+    <section id="ws-scouting" class="workspace" role="tabpanel" aria-labelledby="tab-scouting">
       <div class="card" style="margin-bottom:16px;">
         <div class="card-head">
           <div class="card-title">Roster Scouting Dossier (Bayesian Smoothed &amp; Recency-Weighted)</div>
-          <select id="dossierTeamSelect" class="select"></select>
+          <select id="dossierTeamSelect" class="select" aria-label="Select team dossier"></select>
         </div>
         <div style="overflow-x:auto;"><table class="data-table" id="playerTable"></table></div>
       </div>
       <div class="card" style="margin-bottom:16px;">
         <div class="card-head">
           <div class="card-title">Champion Pool Depth, Observed vs Adjusted WR%, Confidence &amp; Role Source</div>
-          <input id="poolFilter" class="input" placeholder="Filter champion / role..." />
+          <input id="poolFilter" class="input" aria-label="Filter champion pool by name or role" placeholder="Filter champion / role..." />
         </div>
         <div style="overflow-x:auto; max-height:380px;"><table class="data-table" id="champPoolTable"></table></div>
       </div>
@@ -400,7 +438,7 @@
     </section>
 
     <!-- WS 6: GRID DATA LAB & EXPORT -->
-    <section id="ws-grid" class="workspace">
+    <section id="ws-grid" class="workspace" role="tabpanel" aria-labelledby="tab-grid">
       <div class="grid-2" style="margin-bottom:16px;">
         <div class="card">
           <div class="card-head"><div class="card-title">Local Streaming GRID Data Loader (Zero Redistribution)</div><span class="pill pill-green">Streaming Zstd</span></div>
@@ -419,7 +457,7 @@
               <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted);"><span id="zstProgressLabel">Streaming…</span><span id="zstProgressPct">0%</span></div>
               <div class="progress-track"><div id="zstProgressFill" class="progress-fill"></div></div>
             </div>
-            <div id="gridAuditReport" style="margin-top:12px;"></div>
+            <div id="gridAuditReport" role="status" aria-live="polite" style="margin-top:12px;"></div>
           </div>
         </div>
 
@@ -435,14 +473,15 @@
             <div style="border-top:1px solid var(--border); padding-top:14px;">
               <div style="font-weight:700; font-size:12.5px; margin-bottom:8px;">Optional BYOK AI Coach Router (Disabled on Protected GRID Data)</div>
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
-                <input id="byokUrl" class="input" placeholder="https://api.openai.com/v1" />
-                <input id="byokModel" class="input" placeholder="gpt-4o-mini" />
+                <input id="byokUrl" class="input" aria-label="Optional AI coach API base URL" placeholder="https://api.openai.com/v1" />
+                <input id="byokModel" class="input" aria-label="Optional AI coach model name" placeholder="gpt-4o-mini" />
               </div>
               <div style="display:flex; gap:8px;">
-                <input id="byokKey" class="input" type="password" placeholder="Optional API key (localStorage only)" style="flex:1;" />
+                <input id="byokKey" class="input" type="password" aria-label="Optional AI coach API key" placeholder="Optional API key (localStorage only)" style="flex:1;" />
                 <button id="saveByokBtn" class="btn btn-sm">Save</button>
                 <button id="clearByokBtn" class="btn btn-danger btn-sm">Clear</button>
               </div>
+              <div id="byokStatus" role="status" aria-live="polite" style="font-size:11px; margin-top:6px; color:var(--text-muted);"></div>
             </div>
           </div>
         </div>
@@ -463,7 +502,7 @@
     </section>
 
     <footer class="footer">
-      <div>NexusForge v5 · MIT Open Source · Built for <strong>Cloud9 x JetBrains: Sky's The Limit Hackathon 2026</strong> (Category 2: League of Legends).</div>
+      <div>NexusForge v5 · MIT Open Source · <a href="https://github.com/nachont/nexusforge-lol" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);">github.com/nachont/nexusforge-lol</a> · Built for <strong>Cloud9 x JetBrains: Sky's The Limit Hackathon 2026</strong> (Category 2: League of Legends).</div>
       <div>NexusForge isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. Demo dataset is 100% synthetic (zero GRID data redistributed).</div>
     </footer>
   </div>
@@ -497,9 +536,10 @@
           <span class="pill">Click card to commit</span>
         </div>
         <div id="coachTopRecs" style="display:flex; flex-direction:column; gap:8px;"></div>
-        <div style="font-size:11px; text-transform:uppercase; font-weight:800; color:var(--text-dim); margin-top:6px;">Side-by-Side Strategy Comparison</div>
+        <div id="coachCompare12" style="padding:8px 10px; border-radius:8px; background:var(--bg-inset); border:1px solid var(--border); font-size:11px; line-height:1.4;"></div>
+        <div style="font-size:11px; text-transform:uppercase; font-weight:800; color:var(--text-dim); margin-top:4px;">Side-by-Side Strategy Comparison</div>
         <div id="coachStratCards" class="grid-3"></div>
-        <input id="coachOverrideNote" class="input" placeholder="Optional coach override reason / tactical note..." style="margin-top:auto;" />
+        <input id="coachOverrideNote" class="input" aria-label="Optional coach override reason or tactical note" placeholder="Optional coach override reason / tactical note..." style="margin-top:auto;" />
       </div>
 
       <div class="coach-col">
@@ -523,7 +563,7 @@
   <!-- Ctrl+K Command Palette -->
   <div id="cmdModal" class="cmd-backdrop" role="dialog" aria-modal="true" aria-label="Quick command palette">
     <div class="cmd-box">
-      <input id="cmdInput" class="cmd-input" placeholder="Jump to workspace, champion, or action..." />
+      <input id="cmdInput" class="cmd-input" aria-label="Command palette search" placeholder="Jump to workspace, champion, or action..." />
       <div id="cmdList" class="cmd-list"></div>
     </div>
   </div>

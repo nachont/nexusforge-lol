@@ -24,7 +24,7 @@ def summarize_rosters(roster_rows: list[dict], games_by_key: dict[tuple[str, str
         champ_games[champ] += 1
         player_games[player] += 1
         winner = g.get("winner_team_id")
-        if not winner or winner not in (g.get("team1_id"), g.get("team2_id")):
+        if not winner or g.get("team1_id") == g.get("team2_id") or winner not in (g.get("team1_id"), g.get("team2_id")):
             continue
         decided[champ] += 1
         if winner == r.get("team_id"):

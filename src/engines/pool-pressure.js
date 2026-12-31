@@ -11,7 +11,7 @@
  * Preserves full backward-compatible API for `analyzePoolPressure` and `evaluatePickPoolImpact`.
  */
 import { CHAMPIONS, CHAMP_MAP, ROLES } from '../data/champions.js';
-import { getLockedChampions } from './fearless-engine.js';
+import { getLockedChampions, evaluateNextGameCarryover } from './fearless-engine.js';
 
 /**
  * Planning assumptions for cross-game Fearless champion depletion.
@@ -238,25 +238,50 @@ export function analyzePoolPressure(series, teamObj, hypotheticalPick = null, op
   const catalog = options.champions || CHAMPIONS;
   const teamSide = getTeamSide(series, teamObj);
   const locked = getLockedChampions(series, teamSide);
+  const lockedFolded = new Set([...locked].map((x) => String(x).toLowerCase()));
   const usedNow = new Set([
     ...(series?.current?.blueBans || []),
     ...(series?.current?.redBans || []),
     ...(series?.current?.bluePicks || []),
     ...(series?.current?.redPicks || [])
-  ]);
-  if (hypotheticalPick) usedNow.add(hypotheticalPick);
+  ].map((x) => String(x).toLowerCase()));
+  if (hypotheticalPick) usedNow.add(String(hypotheticalPick).toLowerCase());
+  const isBlocked = (cid) => {
+    const k = String(cid).toLowerCase();
+    return lockedFolded.has(k) || usedNow.has(k);
+  };
 
   const gamesRemaining = Math.max(0, (series?.bestOf || 5) - (series?.gameNumber || 1));
   const depletion = getDepletionConfig(series?.mode, options.depletionRates);
   const thresholds = DEFAULT_DEPLETION_ASSUMPTIONS.riskThresholds;
 
-  const rosterByRole = Object.fromEntries(
-    (teamObj?.roster || []).map((p) => [p.role, [...new Set(p.mains || [])]])
-  );
+  // Build per-role comfort pools strictly from role-attributed observations (`mainsByRole` when present)
+  // so a multi-role player's MID pick is NEVER attributed to TOP comfort (or vice versa)!
+  const rosterByRole = Object.fromEntries(roles.map((r) => [r, []]));
+  const rosterRoleSets = Object.fromEntries(roles.map((r) => [r, new Set()]));
+  for (const p of teamObj?.roster || []) {
+    if (p?.mainsByRole && typeof p.mainsByRole === 'object') {
+      for (const r of roles) {
+        for (const cid of p.mainsByRole[r] || []) {
+          if (cid && !rosterRoleSets[r].has(cid)) {
+            rosterRoleSets[r].add(cid);
+            rosterByRole[r].push(cid);
+          }
+        }
+      }
+    } else if (p?.role && roles.includes(p.role)) {
+      for (const cid of p.mains || []) {
+        if (cid && !rosterRoleSets[p.role].has(cid)) {
+          rosterRoleSets[p.role].add(cid);
+          rosterByRole[p.role].push(cid);
+        }
+      }
+    }
+  }
 
   // Meta S/A available champions -> exact Kuhn balanced bipartite matching (zero double-counting!)
   const allAvailMeta = catalog.filter(
-    (c) => (c.metaTier === 'S' || c.metaTier === 'A') && !locked.has(c.id) && !usedNow.has(c.id)
+    (c) => (c.metaTier === 'S' || c.metaTier === 'A') && !isBlocked(c.id)
   );
   const metaCoverage = solveExactRoleCoverage(allAvailMeta, roles);
 
@@ -271,7 +296,7 @@ export function analyzePoolPressure(series, teamObj, hypotheticalPick = null, op
   const comfortEligibility = new Map();
   for (const r of roles) {
     for (const cid of rosterByRole[r] || []) {
-      if (locked.has(cid) || usedNow.has(cid)) continue;
+      if (isBlocked(cid)) continue;
       if (!comfortEligibility.has(cid)) comfortEligibility.set(cid, new Set());
       comfortEligibility.get(cid).add(r);
     }
@@ -284,7 +309,7 @@ export function analyzePoolPressure(series, teamObj, hypotheticalPick = null, op
 
   return roles.map((role) => {
     const currentViable = metaCoverage.counts[role] ?? 0;
-    const comfortLeft = (rosterByRole[role] || []).filter((cid) => !locked.has(cid) && !usedNow.has(cid)).length;
+    const comfortLeft = (rosterByRole[role] || []).filter((cid) => !isBlocked(cid)).length;
     const comfortAssigned = comfortCoverage.counts[role] ?? 0;
     const projectedG5Comfort = Math.max(0, comfortAssigned - projectedComfortBurn);
     const projectedG5Viable = Math.max(0, currentViable - projectedBurn);
@@ -321,12 +346,582 @@ export function analyzePoolPressure(series, teamObj, hypotheticalPick = null, op
   });
 }
 
+function canonicalizeRoles(roles) {
+  const rank = (r) => {
+    const idx = ROLES.indexOf(r);
+    return idx >= 0 ? idx : 1000;
+  };
+  return [...new Set((roles || ROLES).filter(Boolean))].sort((a, b) => (rank(a) - rank(b)) || String(a).localeCompare(String(b)));
+}
+
+/**
+ * Exact inclusion-minimal Hall deficient subsets for capacity `targetPerRole` per role:
+ * returns every minimal non-empty role subset S with |N(S)| < targetPerRole * |S|.
+ * Strictly invariant to champion and role array order.
+ */
+export function findMinimalHallDeficitSubsets(champList, roles = ROLES, targetPerRole = 1) {
+  const validRoles = canonicalizeRoles(roles);
+  const k = Math.max(1, Math.trunc(Number(targetPerRole) || 1));
+  const m = validRoles.length;
+  if (!m) return [];
+
+  const roleSet = new Set(validRoles);
+  const byId = new Map();
+  for (const ch of champList || []) {
+    if (!ch?.id) continue;
+    const id = String(ch.id);
+    if (byId.has(id)) continue;
+    const eligible = canonicalizeRoles((ch.roles || []).filter((r) => roleSet.has(r)));
+    if (!eligible.length) continue;
+    byId.set(id, { id, name: ch.name || id, eligible });
+  }
+  const champs = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const roleMasks = new Map(validRoles.map((r, i) => [r, 1 << i]));
+  const champMasks = champs.map((c) => ({
+    ...c,
+    mask: c.eligible.reduce((acc, r) => acc | (roleMasks.get(r) || 0), 0)
+  }));
+
+  if (m > 12) return []; // Safety bound (LoL uses 5 roles -> 31 subsets).
+
+  const candidates = [];
+  const totalMasks = 1 << m;
+  for (let mask = 1; mask < totalMasks; mask++) {
+    let size = 0;
+    for (let i = 0; i < m; i++) if (mask & (1 << i)) size++;
+    const required = k * size;
+    let count = 0;
+    for (const c of champMasks) if (c.mask & mask) count++;
+    if (count < required) {
+      const subRoles = [];
+      for (let i = 0; i < m; i++) if (mask & (1 << i)) subRoles.push(validRoles[i]);
+      candidates.push({ mask, size, count, required, subRoles });
+    }
+  }
+  candidates.sort((a, b) => a.size - b.size || a.subRoles.join('+').localeCompare(b.subRoles.join('+')));
+
+  const minimal = [];
+  for (const cand of candidates) {
+    if (minimal.some((prev) => (prev.mask & cand.mask) === prev.mask)) continue;
+    minimal.push(cand);
+  }
+
+  return minimal.map((w) => {
+    const matched = champMasks.filter((c) => c.mask & w.mask);
+    const sharedChamps = matched
+      .map((c) => {
+        const rolesInSub = w.subRoles.filter((r) => c.eligible.includes(r));
+        return { id: c.id, name: c.name, roles: rolesInSub };
+      })
+      .filter((c) => c.roles.length >= 2)
+      .sort((a, b) => b.roles.length - a.roles.length || a.id.localeCompare(b.id));
+    return {
+      roles: w.subRoles,
+      candidateIds: matched.map((c) => c.id),
+      candidateNames: matched.map((c) => c.name),
+      candidateCount: w.count,
+      requiredCount: w.required,
+      deficit: w.required - w.count,
+      sharedChamps
+    };
+  });
+}
+
+function formatHallWitness(w) {
+  const rTxt = w.roles.join('+');
+  const poolTxt = w.sharedChamps.length
+    ? `share ${w.sharedChamps.slice(0, 4).map((c) => c.name).join(', ')}`
+    : w.candidateNames.length
+      ? `only ${w.candidateNames.slice(0, 4).join(', ')}`
+      : '0 eligible candidates';
+  return `${rTxt} ${poolTxt} (${w.candidateCount} candidate${w.candidateCount === 1 ? '' : 's'} for ${w.requiredCount} slot${w.requiredCount === 1 ? '' : 's'})`;
+}
+
+/**
+ * Exact completion check for a side's ALREADY-COMMITTED picks + remaining legal pool.
+ * Leaves flex picks reassignable across all their eligible roles:
+ * tries every distinct injection of `ownPickObjs` into `validRoles` and checks
+ * `maxSingleRosterMatching(remainingPool, unfilledRoles)` so we NEVER claim
+ * a 5-role draft is completable when fixed picks collide (e.g. 2 MID-only picks!).
+ */
+function findMinimalFixedPickConflict(ownPickObjs) {
+  const n = ownPickObjs.length;
+  if (n < 2 || n > 10) return null;
+  const sorted = [...ownPickObjs].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const totalMasks = 1 << n;
+  const candidates = [];
+  for (let mask = 1; mask < totalMasks; mask++) {
+    const picks = [];
+    const roleUnion = new Set();
+    for (let i = 0; i < n; i++) {
+      if (mask & (1 << i)) {
+        picks.push(sorted[i]);
+        for (const r of sorted[i].roles) roleUnion.add(r);
+      }
+    }
+    if (roleUnion.size < picks.length) {
+      candidates.push({ picks, roles: canonicalizeRoles([...roleUnion]) });
+    }
+  }
+  candidates.sort((a, b) =>
+    a.picks.length - b.picks.length ||
+    a.roles.length - b.roles.length ||
+    a.roles.join('+').localeCompare(b.roles.join('+')) ||
+    a.picks.map((p) => String(p.id)).join(',').localeCompare(b.picks.map((p) => String(p.id)).join(','))
+  );
+  return candidates[0] || null;
+}
+
+function solveCurrentComposition(ownPickObjs, remainingPool, validRoles) {
+  if (!ownPickObjs.length) {
+    const base = maxSingleRosterMatching(remainingPool, validRoles);
+    return {
+      complete: base.complete,
+      size: base.size,
+      ownPickConflict: false,
+      ownPicksMatched: 0,
+      ownPicksTotal: 0,
+      assignment: base.assignment
+    };
+  }
+  const ownMatch = maxSingleRosterMatching(ownPickObjs, validRoles);
+  if (ownMatch.size < ownPickObjs.length) {
+    return {
+      complete: false,
+      size: ownMatch.size,
+      ownPickConflict: true,
+      ownPicksMatched: ownMatch.size,
+      ownPicksTotal: ownPickObjs.length,
+      assignment: ownMatch.assignment
+    };
+  }
+  // Sort most-constrained fixed picks first for fast exact backtracking (<=5 picks!).
+  const ordered = [...ownPickObjs].sort((a, b) => a.roles.length - b.roles.length || String(a.id).localeCompare(String(b.id)));
+  const usedRoles = new Set();
+  const fixedAssign = {};
+  let best = null;
+
+  function dfs(idx) {
+    if (best?.complete) return;
+    if (idx === ordered.length) {
+      const remRoles = validRoles.filter((r) => !usedRoles.has(r));
+      const remMatch = maxSingleRosterMatching(remainingPool, remRoles);
+      const totalSize = ordered.length + remMatch.size;
+      const merged = { ...fixedAssign, ...remMatch.assignment };
+      if (!best || totalSize > best.size) {
+        best = {
+          complete: totalSize === validRoles.length,
+          size: totalSize,
+          ownPickConflict: false,
+          ownPicksMatched: ordered.length,
+          ownPicksTotal: ordered.length,
+          assignment: merged
+        };
+      }
+      return;
+    }
+    const ch = ordered[idx];
+    for (const r of ch.roles) {
+      if (usedRoles.has(r)) continue;
+      usedRoles.add(r);
+      fixedAssign[r] = String(ch.id);
+      dfs(idx + 1);
+      delete fixedAssign[r];
+      usedRoles.delete(r);
+      if (best?.complete) return;
+    }
+  }
+  dfs(0);
+  return best || {
+    complete: false,
+    size: ownMatch.size,
+    ownPickConflict: false,
+    ownPicksMatched: ownMatch.size,
+    ownPicksTotal: ownPickObjs.length,
+    assignment: ownMatch.assignment
+  };
+}
+
+export function analyzeSimultaneousRoleCoverage(series, teamObj, hypotheticalChamp = null, options = {}) {
+  const validRoles = canonicalizeRoles(options.roles || ROLES);
+  const catalog = Array.isArray(options.champions) ? options.champions : CHAMPIONS;
+  const metaTiersOnly = options.metaTiersOnly !== false;
+  const hypotheticalAction = options.hypotheticalAction === 'pick' || options.hypotheticalAction === 'ban' ? options.hypotheticalAction : null;
+  const teamSide = options.side || getTeamSide(series, teamObj);
+  const roleSet = new Set(validRoles);
+
+  const validCatalog = catalog.filter((c) => c && typeof c === 'object' && c.id);
+  const unknownEligibilityCount = validCatalog.filter(
+    (c) => c.roleSource === 'unknown' || !Array.isArray(c.roles) || !c.roles.some((r) => roleSet.has(r))
+  ).length;
+  const evidenced = validCatalog.filter(
+    (c) => c.roleSource !== 'unknown' && Array.isArray(c.roles) && c.roles.some((r) => roleSet.has(r))
+  );
+  const evidencedByFoldedId = new Map(evidenced.map((c) => [String(c.id).toLowerCase(), {
+    id: String(c.id),
+    name: c.name || String(c.id),
+    metaTier: c.metaTier,
+    roles: canonicalizeRoles(c.roles.filter((r) => roleSet.has(r)))
+  }]));
+
+  if (!validRoles.length || !evidenced.length) {
+    return {
+      available: false,
+      status: 'INSUFFICIENT_DATA',
+      cause: 'no-evidence',
+      compositionStatus: 'INSUFFICIENT_DATA',
+      compositionCause: 'no-evidence',
+      reserveStatus: 'INSUFFICIENT_DATA',
+      reserveCause: 'no-evidence',
+      reserveBottleneckRoles: [...validRoles],
+      conflictPicks: [],
+      conflictRoles: [],
+      teamId: teamObj?.id ?? null,
+      side: teamSide,
+      unknownEligibilityCount,
+      rolesWithoutEvidence: [...validRoles],
+      rolesWithoutMetaTier: [],
+      naivePerRoleCounts: {},
+      disjointPerRoleCounts: {},
+      overestimatedRoles: [],
+      overestimatedByNaive: false,
+      prohibitedByRole: {},
+      singleRoster: { method: 'kuhn-bipartite-exact', size: 0, complete: false, assignment: {} },
+      currentComposition: { available: false, complete: false, size: 0, ownPickConflict: false, missingEvidencePickIds: [], assignment: {} },
+      exactFullRosters: 0,
+      singleRosterDeficits: [],
+      singleRosterBottleneckRoles: [...validRoles],
+      nextLineupDeficits: [],
+      nextLineupBottleneckRoles: [...validRoles],
+      bottleneckRoles: [...validRoles],
+      sharedReplacements: [],
+      scope: { metaTiersOnly, tiersChecked: metaTiersOnly ? ['S', 'A'] : 'ALL', allTiersLegalComplete: false, allTiersLegalSize: 0, lowerTierFallbackAvailable: false, lowerTierFallbackIds: [], doesNotBlockDraft: true, doesNotGuaranteeNextGameLock: true },
+      temporalScope: { confirmedFearlessLockedCount: 0, currentGameBansCount: 0, currentGamePicksCount: 0, activePicksAlreadyAssigned: { blue: [], red: [] }, hypothetical: null },
+      summary: 'N/A — insufficient verified role-eligibility data.'
+    };
+  }
+
+  const universe = evidenced.filter((c) => !metaTiersOnly || c.metaTier === 'S' || c.metaTier === 'A');
+  const locked = getLockedChampions(series, teamSide);
+  const lockedFolded = new Set([...locked].map((x) => String(x).toLowerCase()));
+  const curBans = [...(series?.current?.blueBans || []), ...(series?.current?.redBans || [])];
+  const curBluePicks = [...(series?.current?.bluePicks || [])];
+  const curRedPicks = [...(series?.current?.redPicks || [])];
+  const curPicks = [...curBluePicks, ...curRedPicks];
+  const usedNow = new Set([...curBans, ...curPicks].map((x) => String(x).toLowerCase()));
+  const hypoFolded = hypotheticalChamp ? String(hypotheticalChamp).toLowerCase() : null;
+  const alreadyAssignedInCurrentGame = Boolean(hypoFolded && curPicks.some((p) => String(p).toLowerCase() === hypoFolded));
+  const alreadyBannedInCurrentGame = Boolean(hypoFolded && curBans.some((b) => String(b).toLowerCase() === hypoFolded));
+  if (hypoFolded) usedNow.add(hypoFolded);
+
+  const availUniverse = universe.filter((c) => {
+    const k = String(c.id).toLowerCase();
+    return !lockedFolded.has(k) && !usedNow.has(k);
+  });
+  // Unfiltered legal pool across all evidenced tiers (distinguishes S/A shortage from true draft impossibility!).
+  const allTiersAvail = evidenced.filter((c) => {
+    const k = String(c.id).toLowerCase();
+    return !lockedFolded.has(k) && !usedNow.has(k);
+  });
+
+  // Evaluate active side's fixed picks (incl. hypothetical pick if legally eligible), keeping flex picks reassignable!
+  const ownPicksRaw = teamSide === 'blue' ? curBluePicks : teamSide === 'red' ? curRedPicks : [];
+  const effectiveOwnPickIds = [...ownPicksRaw];
+  if (
+    hypotheticalChamp && hypotheticalAction === 'pick' && teamSide &&
+    !alreadyAssignedInCurrentGame && !alreadyBannedInCurrentGame && !lockedFolded.has(hypoFolded)
+  ) {
+    effectiveOwnPickIds.push(String(hypotheticalChamp));
+  }
+  const missingEvidencePickIds = [];
+  const ownPickObjs = [];
+  const ownSeen = new Set();
+  for (const pid of effectiveOwnPickIds) {
+    const k = String(pid).toLowerCase();
+    if (ownSeen.has(k)) continue;
+    ownSeen.add(k);
+    const obj = evidencedByFoldedId.get(k);
+    if (!obj) missingEvidencePickIds.push(String(pid));
+    else ownPickObjs.push(obj);
+  }
+
+  // Separate truly UNKNOWN role evidence (absent from `evidenced`) from S/A META ABSENCE (present only in lower tiers)!
+  const rolesWithoutEvidence = [];
+  const rolesWithoutMetaTier = [];
+  const naivePerRoleCounts = {};
+  const prohibitedByRole = {};
+  for (const r of validRoles) {
+    const inEvidenced = evidenced.filter((c) => c.roles.includes(r));
+    if (!inEvidenced.length) rolesWithoutEvidence.push(r);
+    const inRole = universe.filter((c) => c.roles.includes(r));
+    if (metaTiersOnly && inEvidenced.length > 0 && !inRole.length) rolesWithoutMetaTier.push(r);
+    let lockedCount = 0;
+    let usedNowCount = 0;
+    let availCount = 0;
+    for (const c of inRole) {
+      const k = String(c.id).toLowerCase();
+      if (lockedFolded.has(k)) lockedCount++;
+      else if (usedNow.has(k)) usedNowCount++;
+      else availCount++;
+    }
+    naivePerRoleCounts[r] = availCount;
+    prohibitedByRole[r] = { locked: lockedCount, usedNow: usedNowCount, totalProhibited: lockedCount + usedNowCount };
+  }
+
+  const cov = solveExactRoleCoverage(availUniverse, validRoles);
+  const single = maxSingleRosterMatching(availUniverse, validRoles);
+  const allTiersSingle = metaTiersOnly ? maxSingleRosterMatching(allTiersAvail, validRoles) : single;
+
+  // Check current-composition feasibility including ALL committed picks of `teamSide` (NEVER extrapolate reserves alone!).
+  const hasMissingOwnPickEvidence = missingEvidencePickIds.length > 0;
+  const compMeta = hasMissingOwnPickEvidence
+    ? { complete: false, size: 0, ownPickConflict: false, ownPicksMatched: 0, ownPicksTotal: effectiveOwnPickIds.length, assignment: {} }
+    : solveCurrentComposition(ownPickObjs, availUniverse, validRoles);
+  const compAllTiers = hasMissingOwnPickEvidence
+    ? { complete: false, size: 0, ownPickConflict: false, ownPicksMatched: 0, ownPicksTotal: effectiveOwnPickIds.length, assignment: {} }
+    : (metaTiersOnly ? solveCurrentComposition(ownPickObjs, allTiersAvail, validRoles) : compMeta);
+
+  const lowerTierFallbackAvailable = Boolean(
+    metaTiersOnly && !hasMissingOwnPickEvidence && !compMeta.complete && compAllTiers.complete
+  );
+  const lowerTierFallbackIds = lowerTierFallbackAvailable
+    ? Object.values(compAllTiers.assignment).filter((id) => {
+      const k = String(id).toLowerCase();
+      if (ownSeen.has(k)) return false;
+      const ch = evidencedByFoldedId.get(k);
+      return ch && ch.metaTier !== 'S' && ch.metaTier !== 'A';
+    }).sort()
+    : [];
+  const nextGameEffect = hypotheticalChamp && hypotheticalAction
+    ? evaluateNextGameCarryover(series, hypotheticalChamp, hypotheticalAction)
+    : null;
+  const temporalScope = {
+    confirmedFearlessLockedCount: lockedFolded.size,
+    currentGameBansCount: curBans.length,
+    currentGamePicksCount: curPicks.length,
+    activePicksAlreadyAssigned: { blue: curBluePicks, red: curRedPicks },
+    hypothetical: hypotheticalChamp ? {
+      champId: String(hypotheticalChamp),
+      action: hypotheticalAction,
+      alreadyAssignedInCurrentGame,
+      alreadyBannedInCurrentGame,
+      carriesToNextGame: Boolean(nextGameEffect && nextGameEffect.guaranteedStatus !== 'stays-legal' && nextGameEffect.guaranteedStatus !== 'final-game'),
+      nextGameEffect
+    } : null
+  };
+  const currentComposition = {
+    available: !hasMissingOwnPickEvidence && rolesWithoutEvidence.length === 0,
+    ...compMeta,
+    allTiersComplete: compAllTiers.complete,
+    allTiersSize: compAllTiers.size,
+    allTiersAssignment: compAllTiers.assignment,
+    missingEvidencePickIds
+  };
+  const scope = {
+    metaTiersOnly,
+    tiersChecked: metaTiersOnly ? ['S', 'A'] : 'ALL',
+    allTiersLegalComplete: compAllTiers.complete,
+    allTiersLegalSize: compAllTiers.size,
+    lowerTierFallbackAvailable,
+    lowerTierFallbackIds,
+    doesNotBlockDraft: compAllTiers.complete,
+    doesNotGuaranteeNextGameLock: true
+  };
+  const disjointPerRoleCounts = { ...cov.counts };
+  const overestimatedRoles = validRoles.filter((r) => naivePerRoleCounts[r] > (disjointPerRoleCounts[r] ?? 0));
+  const zeroAvailRoles = validRoles.filter((r) => naivePerRoleCounts[r] === 0);
+
+  // Exact order-invariant Hall witness separation:
+  //  - singleRosterDeficits: minimal subsets blocking 1 legal lineup (|N(S)| < |S|)
+  //  - nextLineupDeficits:   minimal subsets limiting additional lineup k+1 (|N(S)| < (k+1)*|S|)
+  const singleRosterDeficits = single.complete ? [] : findMinimalHallDeficitSubsets(availUniverse, validRoles, 1);
+  const singleRosterBottleneckRoles = canonicalizeRoles(singleRosterDeficits.flatMap((w) => w.roles));
+  const nextLineupDeficits = findMinimalHallDeficitSubsets(availUniverse, validRoles, cov.exactFullRosters + 1);
+  const nextLineupBottleneckRoles = canonicalizeRoles(nextLineupDeficits.flatMap((w) => w.roles));
+
+  // Shared replacements: deduplicated union of sharedChamps from Hall deficits (when incomplete) or overestimated roles.
+  const sharedMap = new Map();
+  if (!single.complete) {
+    for (const w of singleRosterDeficits) {
+      for (const sc of w.sharedChamps) {
+        if (!sharedMap.has(sc.id)) sharedMap.set(sc.id, sc);
+      }
+    }
+  } else {
+    const overSet = new Set(overestimatedRoles);
+    for (const c of availUniverse) {
+      const rolesClean = canonicalizeRoles(c.roles.filter((r) => roleSet.has(r)));
+      if (rolesClean.length >= 2 && rolesClean.some((r) => overSet.has(r))) {
+        sharedMap.set(String(c.id), { id: String(c.id), name: c.name || String(c.id), roles: rolesClean });
+      }
+    }
+  }
+  const sharedReplacements = [...sharedMap.values()].sort((a, b) => a.roles.length - b.roles.length || a.id.localeCompare(b.id));
+  const overestimatedByNaive = overestimatedRoles.length > 0 || (!single.complete && zeroAvailRoles.length === 0);
+  const reserveLowerTierFallback = Boolean(metaTiersOnly && !single.complete && allTiersSingle.complete);
+  const reserveBottleneckRoles = single.complete ? [] : singleRosterBottleneckRoles;
+  let reserveStatus = 'OK';
+  let reserveCause = 'sufficient';
+  if (rolesWithoutEvidence.length > 0) {
+    reserveStatus = 'INSUFFICIENT_DATA';
+    reserveCause = 'no-evidence';
+  } else if (rolesWithoutMetaTier.length > 0) {
+    if (reserveLowerTierFallback) {
+      reserveStatus = 'META_TIER_GAP';
+      reserveCause = 'meta-gap-with-lower-tier-fallback';
+    } else {
+      reserveStatus = 'PROHIBITED_OR_EMPTY';
+      reserveCause = 'prohibited-locked';
+    }
+  } else if (!single.complete && zeroAvailRoles.length > 0) {
+    reserveStatus = 'PROHIBITED_OR_EMPTY';
+    reserveCause = 'prohibited-locked';
+  } else if (!single.complete) {
+    reserveStatus = 'SHARED_FLEX_BOTTLENECK';
+    reserveCause = 'shared-flex-scarcity';
+  }
+
+  const ownConflictWitness = compMeta.ownPickConflict ? findMinimalFixedPickConflict(ownPickObjs) : null;
+  const conflictPicks = ownConflictWitness ? ownConflictWitness.picks.map((p) => String(p.id)) : [];
+  const conflictRoles = ownConflictWitness ? [...ownConflictWitness.roles] : [];
+  const bottleneckRoles = compMeta.ownPickConflict
+    ? conflictRoles
+    : (ownPickObjs.length > 0 ? !compMeta.complete : !single.complete)
+      ? singleRosterBottleneckRoles
+      : [];
+
+  let available = true;
+  let status = 'OK';
+  let cause = 'sufficient';
+  let summary = `${compMeta.size}/${validRoles.length} distinct legal assignment (${cov.exactFullRosters} full lineup(s))`;
+  if (rolesWithoutEvidence.length > 0) {
+    available = false;
+    status = 'INSUFFICIENT_DATA';
+    cause = 'no-evidence';
+    summary = `N/A — missing role-eligibility evidence for: ${rolesWithoutEvidence.join(', ')}.`;
+  } else if (hasMissingOwnPickEvidence) {
+    available = false;
+    status = 'INSUFFICIENT_DATA';
+    cause = 'no-evidence';
+    summary = `N/A — missing role-eligibility evidence for fixed pick(s): ${missingEvidencePickIds.join(', ')}.`;
+  } else if (compMeta.ownPickConflict) {
+    status = 'ROLE_CONFLICT';
+    cause = 'position-conflict';
+    const fixedTxt = ownPickObjs.map((p) => `${p.name}[${p.roles.join('/')}]`).join(', ');
+    const conflictTxt = ownConflictWitness
+      ? `${ownConflictWitness.picks.length} fixed picks (${ownConflictWitness.picks.map((p) => p.name).join(', ')}) compete for ${ownConflictWitness.roles.length} role${ownConflictWitness.roles.length === 1 ? '' : 's'} (${ownConflictWitness.roles.join('/')})`
+      : `${compMeta.ownPicksMatched}/${compMeta.ownPicksTotal} fit`;
+    summary = `Role-position conflict (NOT a legal prohibition): fixed picks ${fixedTxt} cannot occupy distinct roles (${conflictTxt}); cannot complete 5-role composition despite ${allTiersSingle.size} distinct reserve(s).`;
+  } else if (!compMeta.complete && ownPickObjs.length > 0) {
+    if (lowerTierFallbackAvailable) {
+      status = 'META_TIER_GAP';
+      cause = 'meta-gap-with-lower-tier-fallback';
+      summary = `S/A meta pool incomplete with fixed picks (${compMeta.size}/${validRoles.length}), NOT draft-blocking — lower-tier legal pick(s) (${lowerTierFallbackIds.join(', ')}) complete ${compAllTiers.size}/${validRoles.length}.`;
+    } else {
+      status = 'PROHIBITED_OR_EMPTY';
+      cause = 'prohibited-locked';
+      summary = `Cannot complete 5-role composition from current fixed picks (${compMeta.ownPicksTotal} locked in composition, ${compAllTiers.size}/${validRoles.length} distinct max incl. lower tiers).`;
+    }
+  } else if (compMeta.complete && ownPickObjs.length > 0) {
+    status = 'OK';
+    cause = 'sufficient';
+    summary = `${compMeta.size}/${validRoles.length} distinct legal assignment incl. ${ownPickObjs.length} fixed pick(s) (${cov.exactFullRosters} full reserve lineup(s))`;
+    const coveredByFixed = rolesWithoutMetaTier.length > 0 ? rolesWithoutMetaTier : zeroAvailRoles;
+    if (coveredByFixed.length > 0) {
+      summary += ` · 0 S/A reserves left in ${coveredByFixed.join(', ')} (covered by fixed pick(s))`;
+    }
+    if (nextLineupBottleneckRoles.length > 0) {
+      summary += ` · next reserve lineup (${cov.exactFullRosters + 1}${cov.exactFullRosters + 1 === 2 ? 'nd' : 'th'}) limited by ${nextLineupBottleneckRoles.join(', ')}${metaTiersOnly ? ' (S/A additional-lineup limit; does not block draft or guarantee G5 lock)' : ''}`;
+    }
+  } else if (rolesWithoutMetaTier.length > 0) {
+    if (lowerTierFallbackAvailable) {
+      status = 'META_TIER_GAP';
+      cause = 'meta-gap-with-lower-tier-fallback';
+      summary = `No S/A meta champion in ${rolesWithoutMetaTier.join(', ')} (verified lower-tier evidence exists: ${lowerTierFallbackIds.join(', ')}) — NOT missing role-eligibility evidence; ${compAllTiers.size}/${validRoles.length} completable.`;
+    } else {
+      status = 'PROHIBITED_OR_EMPTY';
+      cause = 'prohibited-locked';
+      summary = `No S/A meta champion in ${rolesWithoutMetaTier.join(', ')} (evidence exists in lower tier, currently locked/banned) — distinct ${compAllTiers.size}/${validRoles.length}.`;
+    }
+  } else if (!single.complete && zeroAvailRoles.length > 0) {
+    status = 'PROHIBITED_OR_EMPTY';
+    cause = 'prohibited-locked';
+    const parts = zeroAvailRoles.map((r) => {
+      const p = prohibitedByRole[r];
+      return `${r} (0 left; ${p.locked} Fearless-locked, ${p.usedNow} banned/picked now)`;
+    });
+    const extraFlex = singleRosterDeficits.filter((w) => w.roles.length >= 2).map(formatHallWitness);
+    const fbTxt = lowerTierFallbackAvailable
+      ? ` · S/A meta pool only — lower-tier legal pick(s) (${lowerTierFallbackIds.join(', ')}) still cover ${compAllTiers.size}/${validRoles.length} (draft completable)`
+      : '';
+    summary = `Prohibited/exhausted: ${parts.join('; ')}${extraFlex.length ? ` · Flex deficit: ${extraFlex.join('; ')}` : ''} — distinct ${single.size}/${validRoles.length}${fbTxt}.`;
+  } else if (!single.complete) {
+    status = 'SHARED_FLEX_BOTTLENECK';
+    cause = 'shared-flex-scarcity';
+    const witnessTxt = singleRosterDeficits.map(formatHallWitness).join('; ');
+    const fbTxt = lowerTierFallbackAvailable
+      ? ` · S/A meta pool only — lower-tier legal pick(s) (${lowerTierFallbackIds.join(', ')}) still cover ${compAllTiers.size}/${validRoles.length} (draft completable)`
+      : '';
+    summary = `Scarcity bottleneck (not a direct ban of every role): ${single.size}/${validRoles.length} distinct legal — ${witnessTxt}${fbTxt}.`;
+  } else {
+    if (nextLineupBottleneckRoles.length > 0) {
+      summary += ` · next lineup (${cov.exactFullRosters + 1}${cov.exactFullRosters + 1 === 2 ? 'nd' : 'th'}) limited by ${nextLineupBottleneckRoles.join(', ')}${metaTiersOnly ? ' (S/A additional-lineup limit; does not block draft or guarantee G5 lock)' : ''}`;
+    }
+    if (overestimatedRoles.length > 0) {
+      summary += ` · flex overlap adjusted on ${overestimatedRoles.join(', ')}`;
+    }
+  }
+  if (available && nextGameEffect?.shortTag) {
+    summary += ` · [${nextGameEffect.shortTag}]`;
+  }
+  if (alreadyAssignedInCurrentGame) {
+    summary += ` · [note: ${hypotheticalChamp} already assigned in current game]`;
+  }
+
+  return {
+    available,
+    status,
+    cause,
+    compositionStatus: status,
+    compositionCause: cause,
+    reserveStatus,
+    reserveCause,
+    reserveBottleneckRoles,
+    conflictPicks,
+    conflictRoles,
+    teamId: teamObj?.id ?? null,
+    side: teamSide,
+    unknownEligibilityCount,
+    rolesWithoutEvidence,
+    rolesWithoutMetaTier,
+    naivePerRoleCounts,
+    disjointPerRoleCounts,
+    overestimatedRoles,
+    overestimatedByNaive,
+    prohibitedByRole,
+    singleRoster: single,
+    currentComposition,
+    exactFullRosters: cov.exactFullRosters,
+    singleRosterDeficits,
+    singleRosterBottleneckRoles,
+    nextLineupDeficits,
+    nextLineupBottleneckRoles,
+    bottleneckRoles,
+    sharedReplacements,
+    scope,
+    temporalScope,
+    summary
+  };
+}
+
 /**
  * Compute exact delta caused by picking `champId` right now ("After selecting Varus: 10 -> 9").
  */
 export function evaluatePickPoolImpact(series, teamObj, champId, options = {}) {
   const before = analyzePoolPressure(series, teamObj, null, options);
   const after = analyzePoolPressure(series, teamObj, champId, options);
+  const simBefore = analyzeSimultaneousRoleCoverage(series, teamObj, null, options);
+  const simAfter = analyzeSimultaneousRoleCoverage(series, teamObj, champId, options);
   const catalogMap = options.champions ? new Map(options.champions.map((c) => [c.id, c])) : CHAMP_MAP;
   const ch = catalogMap.get(champId);
   const primaryRole = ch?.primaryRole || ch?.roles?.[0] || 'MID';
@@ -349,6 +944,8 @@ export function evaluatePickPoolImpact(series, teamObj, champId, options = {}) {
     fullRostersAfter: aRole?.exactFullRosters ?? 0,
     comfortFullRostersBefore: bRole?.exactComfortFullRosters ?? 0,
     comfortFullRostersAfter: aRole?.exactComfortFullRosters ?? 0,
+    simultaneousBefore: simBefore,
+    simultaneousCoverage: simAfter,
     matchingMethod: 'kuhn-bipartite-exact',
     assumptions: aRole?.assumptions || null
   };

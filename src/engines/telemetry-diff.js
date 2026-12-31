@@ -5,15 +5,19 @@ import { CHAMP_MAP } from '../data/champions.js';
 
 export function computeMetaShift(dataset, patchA = '26.1', patchB = '26.2') {
   const agg = (patch) => {
-    const games = (dataset?.games || []).filter((g) => g.patch === patch);
+    const games = (dataset?.games || []).filter((g) => g && g.valid !== false && g.patch === patch);
     let hasBans = false;
     const map = new Map();
     for (const g of games) {
+      let ws = g.winnerSide === 'blue' || g.winnerSide === 'red' ? g.winnerSide : null;
+      if (ws && g.winnerTeamId != null && g.winnerTeamId !== '' && g.blueTeamId && g.redTeamId && g.blueTeamId !== g.redTeamId) {
+        const idSide = String(g.winnerTeamId) === String(g.blueTeamId) ? 'blue' : String(g.winnerTeamId) === String(g.redTeamId) ? 'red' : null;
+        if (idSide && idSide !== ws) ws = null;
+      }
       for (const s of ['blue', 'red']) {
         const picks = (s === 'blue' ? g.bluePicks : g.redPicks) || [];
         const bans = s === 'blue' ? g.blueBans : g.redBans;
-        const hasOutcome = g.winnerSide === 'blue' || g.winnerSide === 'red';
-        const won = hasOutcome ? g.winnerSide === s : null;
+        const won = ws ? ws === s : null;
         for (const p of picks) {
           if (!map.has(p.champId)) map.set(p.champId, { picks: 0, decided: 0, wins: 0, bans: 0 });
           const st = map.get(p.champId);

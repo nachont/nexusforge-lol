@@ -3,7 +3,7 @@
  * Clearly labelled demo data (NOT redistributed GRID match data — zero license risk!).
  * Coaches can drop real `stl-hackathon-2026-grid-starter` CSV/JSONL files in Tab 6 anytime.
  */
-import { CHAMPIONS, ROLES } from './champions.js';
+import { CHAMPIONS } from './champions.js';
 
 // Deterministic PRNG (Mulberry32) so demo stats are reproducible and rock-solid
 function makeRng(seed) {

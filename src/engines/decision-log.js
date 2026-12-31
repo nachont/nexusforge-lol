@@ -19,6 +19,8 @@ export function appendDecision(log, {
   alternatives = [],
   evidence = null,
   poolSnapshot = null,
+  nextGameEffect = null,
+  sensitivitySnapshot = null,
   coachNote = '',
   override = false
 }) {
@@ -36,6 +38,25 @@ export function appendDecision(log, {
     alternatives: alternatives.slice(0, 3).map((a) => ({ champId: a.champId, name: a.name, utility: a.utility })),
     evidence,
     poolSnapshot,
+    nextGameEffect: nextGameEffect ? {
+      mode: nextGameEffect.mode,
+      nextGameNumber: nextGameEffect.nextGameNumber,
+      guaranteedStatus: nextGameEffect.guaranteedStatus,
+      guaranteedLabel: nextGameEffect.guaranteedLabel,
+      conditionalLabel: nextGameEffect.conditionalLabel,
+      shortTag: nextGameEffect.shortTag
+    } : null,
+    sensitivitySnapshot: sensitivitySnapshot && typeof sensitivitySnapshot === 'object' ? {
+      available: Boolean(sensitivitySnapshot.available),
+      calibrated: false,
+      stability: String(sensitivitySnapshot.stability || 'UNKNOWN'),
+      flipsCount: Number(sensitivitySnapshot.flipsCount || 0),
+      totalPerturbations: Number(sensitivitySnapshot.totalPerturbations || 0),
+      marginPts: sensitivitySnapshot.marginPts ?? null,
+      sampleLabel: String(sensitivitySnapshot.sampleLabel || ''),
+      plainHeadline: String(sensitivitySnapshot.plainHeadline || ''),
+      g5Consequence: String(sensitivitySnapshot.g5Consequence || '')
+    } : null,
     coachNote: String(coachNote || '').slice(0, 240)
   };
   log.push(entry);

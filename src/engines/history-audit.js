@@ -6,7 +6,7 @@ export function buildCalibrationSamples(ds, frozen = new Set()) {
   // Never infer chronology from upload order. Exclude ties from each other's history.
   const games = [...(ds.games || [])];
   if (games.some(g => !Number.isFinite(g.ageDays))) return [];
-  games.sort((a,b) => b.ageDays - a.ageDays);
+  games.sort((a, b) => (b.ageDays - a.ageDays) || String(a.gameId || '').localeCompare(String(b.gameId || '')));
   const teamHist = new Map();
   const samples = [];
   let pending = [], day;
@@ -16,7 +16,7 @@ export function buildCalibrationSamples(ds, frozen = new Set()) {
       pending = [];
       day = g.ageDays;
     }
-    if (!g.winnerSide || !g.bluePicks?.length || !g.redPicks?.length) continue;
+    if (!g || g.valid === false || (g.winnerSide !== 'blue' && g.winnerSide !== 'red') || !g.bluePicks?.length || !g.redPicks?.length) continue;
     const hB = teamHist.get(g.blueTeamId) || { w: 0, n: 0 };
     const hR = teamHist.get(g.redTeamId) || { w: 0, n: 0 };
     const rDiff = adjustedWinRate(hB.w, hB.n, 5, 5) - adjustedWinRate(hR.w, hR.n, 5, 5);
@@ -57,7 +57,7 @@ export function buildCalibrationSamples(ds, frozen = new Set()) {
 
 export function auditDraftHistory(ds) {
   const games = ds.games || [];
-  const dated = games.every(g => Number.isFinite(g.ageDays));
+  const dated = games.length > 0 && games.every(g => Number.isFinite(g.ageDays));
   // A relative epoch is sufficient for grouping. Never infer dates from import order.
   const ordered = dated ? games.map(g => ({...g, timestamp: -g.ageDays * 86400000})) : [];
   const report = evaluateSeriesHoldout(ordered, (train, val) => {

@@ -11,4 +11,8 @@
 - **External requests made by the browser:**
   1. Riot Games Data Dragon CDN (`ddragon.leagueoflegends.com`) for public patch version & champion portraits (graceful monogram fallback when offline).
   2. Zstandard runs locally using bundled fzstd 0.1.1.
-  3. Optional user-configured BYOK endpoint **only** on non-protected synthetic data when the user explicitly enters a key.
+  3. Optional user-configured BYOK endpoint **only** on non-protected synthetic data when the user explicitly enters a key (credential-free `https://` remotely, or loopback `http://localhost` / `127.0.0.1` / `[::1]`).
+- **Two clean archive formats (zero `.git`, caches, internal notes, or proprietary data):**
+  1. Static Cloudflare deploy allowlist (`nexusforge-lol-final-cloudflare.zip`): `index.html`, `_headers`, `LICENSE`, `styles/`, `src/`, `tests/runner.html`.
+  2. Reproducible MIT source archive (`nexusforge-lol-final-source-mit.zip`): full allowlisted source, tests, public docs, `tools/`, and `.github/workflows/ci.yml` with fixed timestamps and SHA-256 verification.
+  3. Content-based leak guard (`tools/check_report_leaks.py`) runs in CI (`--git`) and locally (`--paths`) regardless of file extension, skipping binaries, oversized files, and symlinks outside the scanned root.

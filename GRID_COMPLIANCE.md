@@ -12,7 +12,8 @@ Enforced technical controls:
   - `#draft=` URL sharing is **disabled** so team/match data cannot leak via query/hash links.
   - Persistent `localStorage` Draft Vault saving is **disabled**.
 - **CI License-Leak Guard (`.github/workflows/ci.yml`):** Fails any PR or commit containing `.zst`, `.jsonl`, `.parquet`, `.sqlite`, `.duckdb`, `meta/`, `val/`, `lol/`, `data/grid-cache/`, or references to specific starter dataset archives.
-- **Deployment Allowlist:** Public static archives (`nexusforge-lol-deploy.zip`) strictly package only `index.html`, `styles/`, `src/` (including bundled `src/vendor/fzstd/`), `tests/runner.html`, `_headers`, and `LICENSE`.
+- **Deployment Allowlist:** Public static archives (`nexusforge-lol-final-cloudflare.zip`) strictly package only `index.html`, `styles/`, `src/` (including bundled `src/vendor/fzstd/`), `tests/runner.html`, `_headers`, and `LICENSE`. A separate reproducible MIT source archive (`nexusforge-lol-final-source-mit.zip`) packages allowlisted code, public docs, tests, and `tools/` without `.git/`, `.idea/`, `__pycache__/`, internal logs, or private data.
+- **Series Participant & Partial-Score Integrity:** `seriesScore()`, `summarizeCompletedGames()`, and Vault loading reject `valid === false`, self-matches (`A/A`), and mismatched participants (`A/X`), preserving legal side swaps `(B, A)` and marking every subsequent cumulative score row `(partial · N N/A)` when any prior game is invalid or missing.
 
 ## 2. Official GRID Contract Handling (`AGENTS.md` Caveats)
 

@@ -22,11 +22,17 @@ async function loadFzstd() {
 
 export async function streamZstJsonl(file, onLine, {
   maxDecompressedBytes = 250 * 1024 * 1024,
+  maxLineBytes = 16 * 1024 * 1024,
   signal = null,
   onProgress = null
 } = {}) {
+  if (!(maxDecompressedBytes > 0) || !(maxLineBytes > 0)) {
+    throw new Error('Expected positive decompressed byte and line limits.');
+  }
   const fzstd = await loadFzstd();
   const decoder = new TextDecoder('utf-8');
+  const byteEncoder = new TextEncoder();
+  const exceedsLineBytes = (str) => str.length * 3 > maxLineBytes && byteEncoder.encode(str).byteLength > maxLineBytes;
   let carry = '';
   let decompressedBytes = 0;
   let compressedRead = 0;
@@ -40,7 +46,13 @@ export async function streamZstJsonl(file, onLine, {
     const text = carry + decoder.decode(chunk, { stream: !isFinal });
     const lines = text.split(/\r?\n/);
     carry = isFinal ? '' : (lines.pop() || '');
+    if (exceedsLineBytes(carry)) {
+      throw new Error(`Single JSONL record exceeded line limit (${Math.round(maxLineBytes / 1e6)} MB).`);
+    }
     for (const line of lines) {
+      if (exceedsLineBytes(line)) {
+        throw new Error(`Single JSONL record exceeded line limit (${Math.round(maxLineBytes / 1e6)} MB).`);
+      }
       if (line.trim()) {
         lineCount++;
         onLine(line);
@@ -77,6 +89,9 @@ export async function streamZstJsonl(file, onLine, {
   }
 
   if (carry.trim()) {
+    if (exceedsLineBytes(carry)) {
+      throw new Error(`Single JSONL record exceeded line limit (${Math.round(maxLineBytes / 1e6)} MB).`);
+    }
     lineCount++;
     onLine(carry);
   }

@@ -123,6 +123,7 @@
   background: var(--bg-inset); cursor: pointer; transition: all 0.12s; position: relative;
 }
 .champ-tile:hover:not(.disabled) { border-color: var(--c9-blue); transform: translateY(-2px); background: var(--bg-surface); }
+.champ-tile:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; border-color: var(--cyan); }
 .champ-tile.disabled { opacity: 0.25; cursor: not-allowed; filter: grayscale(1); }
 .champ-tile.fearless-locked { border-color: rgba(234,179,8,0.55); opacity: 0.35; }
 .champ-tile img, .champ-tile .mono-icon {

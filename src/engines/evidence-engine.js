@@ -16,7 +16,7 @@ export function buildEvidencePack({
   reasons = [],
   risks = []
 }) {
-  const confidence = sampleSize > 0 ? classifyConfidence(effectiveN) : (source === 'curated' ? 'Moderate' : 'Low');
+  const confidence = sampleSize > 0 ? classifyConfidence(effectiveN) : (source === 'heuristic' ? 'Low' : 'None');
   return {
     title,
     estimate,

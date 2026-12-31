@@ -1,0 +1,2 @@
+# Python ETL streaming Zstandard dependency (Python 3.12; Python 3.14+ includes stdlib compression.zstd)
+zstandard==0.26.0

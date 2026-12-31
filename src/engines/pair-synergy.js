@@ -34,12 +34,20 @@ export function computePairSynergies(dataset, teamId = null, options = {}) {
   const prior = options.prior || { alpha: 5, beta: 5 };
   const sideBiasThreshold = Number.isFinite(options.sideBiasThreshold) ? options.sideBiasThreshold : 0.8;
 
-  const games = (dataset?.games || []).filter((g) => {
-    if (!g || g.valid === false) return false;
-    if (g.blueTeamId && g.redTeamId && g.blueTeamId === g.redTeamId) return false;
-    if (!teamId) return true;
-    return g.blueTeamId === teamId || g.redTeamId === teamId;
-  });
+  const games = (dataset?.games || [])
+    .filter((g) => {
+      if (!g || g.valid === false) return false;
+      if (g.blueTeamId && g.redTeamId && g.blueTeamId === g.redTeamId) return false;
+      if (!teamId) return true;
+      return g.blueTeamId === teamId || g.redTeamId === teamId || (Array.isArray(g.teamIds) && g.teamIds.includes(teamId));
+    })
+    .slice()
+    .sort((a, b) => {
+      const aOk = Number.isFinite(a.ageDays);
+      const bOk = Number.isFinite(b.ageDays);
+      if (aOk && bOk && a.ageDays !== b.ageDays) return b.ageDays - a.ageDays;
+      return String(a.gameId || '').localeCompare(String(b.gameId || ''));
+    });
 
   const botPairs = new Map();
   const midJglPairs = new Map();
@@ -75,19 +83,25 @@ export function computePairSynergies(dataset, teamId = null, options = {}) {
   };
 
   for (const g of games) {
-    const sides = teamId ? [g.blueTeamId === teamId ? 'blue' : 'red'] : ['blue', 'red'];
-    for (const s of sides) {
-      const picks = (s === 'blue' ? g.bluePicks : g.redPicks) || [];
+    const entries = g.blueTeamId && g.redTeamId
+      ? (teamId ? [{ side: g.blueTeamId === teamId ? 'blue' : 'red', tid: teamId }] : [{ side: 'blue', tid: g.blueTeamId }, { side: 'red', tid: g.redTeamId }])
+      : (Array.isArray(g.teamIds) && g.teamIds.length === 2 && g.teamIds[0] !== g.teamIds[1]
+        ? (teamId ? [{ side: null, tid: teamId }] : g.teamIds.map((tid) => ({ side: null, tid })))
+        : []);
+    for (const { side, tid } of entries) {
+      const picks = (side === 'blue' ? g.bluePicks : side === 'red' ? g.redPicks : g.teamPicksById?.[tid]) || [];
       const byRole = {};
       for (const p of picks) {
-        if (p && typeof p.role === 'string' && p.champId && !(p.role in byRole)) {
+        if (p && typeof p.role === 'string' && p.role !== 'Unknown' && p.champId && !(p.role in byRole)) {
           byRole[p.role] = p.champId;
         }
       }
-      const won = resolveSideOutcome(g, s);
-      const gd = Number.isFinite(g.gd15) ? (s === 'blue' ? g.gd15 : -g.gd15) : null;
-      record(botPairs, byRole.ADC, byRole.SUP, won, gd, s, g.ageDays, g.gameId);
-      record(midJglPairs, byRole.MID, byRole.JGL, won, gd, s, g.ageDays, g.gameId);
+      const won = side
+        ? resolveSideOutcome(g, side)
+        : (g.winnerTeamId && g.teamIds?.includes(g.winnerTeamId) ? g.winnerTeamId === tid : null);
+      const gd = (side && Number.isFinite(g.gd15)) ? (side === 'blue' ? g.gd15 : -g.gd15) : null;
+      record(botPairs, byRole.ADC, byRole.SUP, won, gd, side, g.ageDays, g.gameId);
+      record(midJglPairs, byRole.MID, byRole.JGL, won, gd, side, g.ageDays, g.gameId);
     }
   }
 

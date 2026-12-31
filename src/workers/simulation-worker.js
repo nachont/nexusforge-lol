@@ -7,10 +7,18 @@ import { runFearlessMonteCarlo } from '../engines/monte-carlo.js';
 
 let cancelledIds = new Set();
 
+function recordCancel(id) {
+  if (!id) return;
+  if (cancelledIds.size >= 100) {
+    cancelledIds.delete(cancelledIds.values().next().value);
+  }
+  cancelledIds.add(id);
+}
+
 self.onmessage = (ev) => {
   const { id, type, payload } = ev.data || {};
   if (type === 'cancel') {
-    if (id) cancelledIds.add(id);
+    recordCancel(id);
     return;
   }
   if (type !== 'simulate') return;
