@@ -3,6 +3,7 @@
 **Cloud9 x JetBrains: Sky's The Limit Hackathon 2026 · Category 2 (League of Legends Macro Scouting & Draft Management)**
 
 - **Live Demo (GitHub Pages):** https://nachont.github.io/nexusforge-lol/
+- **Demo Video (YouTube):** https://youtu.be/13D5XDf3weo (170 s, `1920×1080`, English captions + synthetic Windows SAPI narration `Microsoft Zira Desktop`, `en-US`)
 - **GitHub Repository:** https://github.com/nachont/nexusforge-lol
 
 ## The Problem
@@ -19,17 +20,18 @@ Most draft tools evaluate only the current game. In a Fearless best-of-five, spe
 
 ## Verified Evidence (Synthetic Fixtures Only)
 
-All checks below ran locally on Node 22.24.0, Python 3.12 (`-X utf8=0`), and headless Chrome (`30/30` groups passed, `EXIT_CODE: 0`, `0` failures):
+All checks below passed both on **GitHub Actions Linux CI** (PR #1 `release/nexusforge-2026` at `7ab766a`, run `52971195509`: `3/3` jobs, `9/9` Playwright Chromium Linux steps, reported by repository owner) and **locally** from the clean publish clone (`31/31` CI checks, Node 22.24.0, Python 3.12 `-X utf8=0`, headless Chrome, `EXIT_CODE: 0`, `0` failures):
 
+- **3/3 license-guard checks PASS:** `git ls-files` allowlist, `tools/check_report_leaks.py --git` (`104` tracked files, `0` leaks), and static `git grep` allowlist.
 - **18/18 Node 22 suites PASS:** `node-smoke 8/8`, `lookahead 15/15`, `privacy`, `pool 16/16`, `series`, `series-closure 10/10`, `simulation 10/10`, `holdout 10/10`, `scouting 12/12`, `integrity 5/5`, `hardening 27/27`, `coach-workflows 16/16`, `stages-55-57 5/5`, `catalog-outside 4/4`, `role-provenance 4/4`, `side-provenance 4/4`, `character-id-provenance 5/5`, `player-role-aggregation 3/3`.
-- **Python 3.12 (`-X utf8=0`):** `20/20 OK` (`7.402 s`; dependencies in `tools/requirements.txt`: `zstandard==0.26.0`) + `tools/check_report_leaks.py --git` (`88` tracked files, `0` leaks).
-- **9/9 Playwright Chrome suites PASS:** `coach.cjs` (`57/57`), `coach-e2e.cjs`, `judge-audit.cjs` (`blocked=113` non-DDragon requests), `judge-flow.cjs` (`protectedReqs=0`, `0` localStorage), `validation-journeys.cjs`, `stages-55-57.cjs`, `stage-68-keyboard-flow.cjs assert`, `stage-71-pure-keyboard.cjs` (`53` pure keystrokes desktop & mobile), and `stage-72-73-print-parity.cjs assert` (`688/688` print width, `0` clipping, `0` raw jargon, `0` Coach↔HTML parity gaps).
+- **Python 3.12 (`-X utf8=0`):** `20/20 OK` (`5.906 s`; dependencies in `tools/requirements.txt`: `zstandard==0.26.0`; Python 3.14+ includes stdlib `compression.zstd`).
+- **9/9 Playwright Chromium/Chrome suites PASS:** `coach.cjs` (`57/57`), `coach-e2e.cjs`, `judge-audit.cjs` (`blocked=89` non-DDragon requests), `judge-flow.cjs` (`protectedReqs=0`, `0` localStorage), `validation-journeys.cjs`, `stages-55-57.cjs`, `stage-68-keyboard-flow.cjs assert`, `stage-71-pure-keyboard.cjs` (`53` pure keystrokes desktop & mobile), and `stage-72-73-print-parity.cjs assert` (`688/688` print width, `0` clipping, `0` raw jargon, `0` Coach↔HTML parity gaps). Local non-CI Linux runs require `CI=true` before `node tests/*.cjs` (after `npm install --no-save --ignore-scripts playwright@1.62.1` and `npx playwright install --with-deps chromium`).
 - **JetBrains static analysis:** Real offline `WebStorm 2026.3.2` (`WS-263.9005.87`) headless CLI before/after inspection (`−8` findings across 38 files under `src/`, zero suppressions) — see `JETBRAINS_WORKFLOW.md`, `AI_SHOWCASE.md`, and `tests/webstorm-diff.html`. No Junie, Air, or JetBrains AI Assistant session is claimed.
 
 ## Honest Limitations & Licensing
 
 - **Uncalibrated experimental heuristics (`calibrated: false`):** Simulation win rates, opponent responses, and Game 5 pool depletion priors are illustrative heuristics — not validated esports match predictions.
 - **Catalog scope:** **`64` curated analytics champions**; additional Riot Data Dragon portraits use heuristic role tags only (no curated counters or synergies).
-- **Video narration note:** The local final 170 s `1920×1080` review video includes local Windows SAPI synthetic English narration (`Microsoft Zira Desktop`) plus synchronized English subtitles and `.srt`; the owner may optionally replace the voiceover track before uploading to YouTube.
+- **Video narration disclosure:** The published 170 s `1920×1080` demo video (https://youtu.be/13D5XDf3weo) uses synthetic English narration generated locally with Windows SAPI (`Microsoft Zira Desktop`, `en-US`) alongside synchronized English captions and `.srt`.
 - **Zero proprietary data:** No GRID starter files or derived extracts are bundled, uploaded, or redistributed.
 - *NexusForge isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties.*
