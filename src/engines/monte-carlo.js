@@ -17,7 +17,9 @@ import { CHAMPIONS, CHAMP_MAP, ROLES } from '../data/champions.js';
 import { predictLogistic } from './calibration-engine.js';
 
 function mulberry32(seed) {
-  let a = Number.isFinite(Number(seed)) ? (Number(seed) >>> 0) : 424242;
+  let a = (seed === null || seed === undefined || seed === '' || !Number.isFinite(Number(seed)))
+    ? 424242
+    : (Number(seed) >>> 0);
   return () => {
     a |= 0; a = (a + 0x6D2B79F5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
@@ -36,6 +38,18 @@ function dedupeRosterMap(team) {
   const out = {};
   for (const r of ROLES) out[r] = [];
   for (const p of team?.roster || []) {
+    if (p?.mainsByRole && typeof p.mainsByRole === 'object') {
+      for (const r of ROLES) {
+        const seen = new Set(out[r]);
+        for (const cid of p.mainsByRole[r] || []) {
+          if (cid && !seen.has(cid)) {
+            seen.add(cid);
+            out[r].push(String(cid));
+          }
+        }
+      }
+      continue;
+    }
     if (!p?.role || !(p.role in out)) continue;
     const seen = new Set(out[p.role]);
     for (const cid of p.mains || []) {
@@ -267,6 +281,8 @@ export function runFearlessMonteCarlo({
     alreadyDecided,
     startWinsA: safeWinsA,
     startWinsB: safeWinsB,
+    initialLockedCount: baseLocked.length,
+    calibrated: false,
     outcomeCounts,
     integrity: {
       duplicatePicks,

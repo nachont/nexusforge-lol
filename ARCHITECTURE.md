@@ -56,8 +56,9 @@ nexusforge-lol/
 │   └── tests/                    # Python unittest suite (test_etl, test_parity, test_stream)
 └── tests/
     ├── runner.html               # 57-test interactive browser regression suite
-    ├── coach.cjs                 # Headless Chrome E2E, privacy, Game 4 & cancel suite
-    └── *.mjs                     # 10 Node suites (node-smoke, lookahead, pool, simulation, holdout, scouting, series, privacy, integrity, hardening)
+│   ├── webstorm-diff.html        # Sanitized WebStorm 2026.3.2 CLI before/after evidence
+│   ├── *.cjs                     # 9 Playwright Chrome E2E, keyboard, print & judge suites
+│   └── *.mjs                     # 18 Node 22 engine, provenance, privacy & integrity suites
 ```
 
 ## Key Architectural Guarantees

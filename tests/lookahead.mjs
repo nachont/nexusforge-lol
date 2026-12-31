@@ -14,8 +14,9 @@ import {
   applyDraftAction,
   lockGameAndAdvance
 } from '../src/engines/fearless-engine.js';
-import { DEFAULT_LOOKAHEAD_CONFIG, runFearlessLookahead } from '../src/engines/draft-lookahead.js';
+import { DEFAULT_LOOKAHEAD_CONFIG, runFearlessLookahead, analyzeRecommendationSensitivity } from '../src/engines/draft-lookahead.js';
 import { compareDraftStrategies } from '../src/engines/strategy-comparison.js';
+import { simulateFullBo5Script } from '../src/engines/bo5-planner.js';
 
 const ds = buildSyntheticDataset(2026);
 const teamsById = new Map(ds.teams.map((t) => [t.id, t]));
@@ -256,6 +257,122 @@ test('Ban steps never mislabel enemy ban replies as pick counters', () => {
     }
     assert.ok(!c.risks.some((r) => /^Opponent can respond with /i.test(r)), `Ban risk mislabeled as counter on ${c.champId}`);
   }
+});
+
+test('G4->G5 recommendation sensitivity diagnostic is deterministic, non-mutating, uncalibrated, and mode-aware', () => {
+  const defDs = buildSyntheticDataset();
+  const defTeams = new Map(defDs.teams.map((t) => [t.id, t]));
+  const g4Hard = simulateFullBo5Script({ teamA: defDs.teams[0], teamB: defDs.teams[1], mode: 'hard', stopAfter: 3 });
+  const g4Ctx = {
+    allyMetrics: computeTeamMetrics(defDs, g4Hard.blueTeamId, { halfLifeDays: 30 }),
+    oppMetrics: computeTeamMetrics(defDs, g4Hard.redTeamId, { halfLifeDays: 30 })
+  };
+  const before = snapshot(g4Hard);
+  const d1 = analyzeRecommendationSensitivity(g4Hard, defTeams, g4Ctx);
+  const d2 = analyzeRecommendationSensitivity(g4Hard, defTeams, g4Ctx);
+  assert.equal(snapshot(g4Hard), before, 'Sensitivity diagnostic must never mutate series');
+  assert.equal(d1.available, true);
+  assert.equal(d1.calibrated, false);
+  assert.match(d1.disclaimer, /not a calibrated/i);
+  assert.equal(d1.baseline.gameNumber, 4);
+  assert.equal(d1.baseline.rootStepLabel, 'BB1');
+  assert.equal(d1.totalPerturbations, 6);
+  assert.ok(['STABLE', 'SENSITIVE', 'HIGHLY_SENSITIVE'].includes(d1.stability));
+  assert.equal(d1.flipsCount, d1.scenarios.filter((sc) => sc.changedFromBaseline).length);
+  assert.equal(d1.rankFrequency.reduce((sum, r) => sum + r.top1Count, 0), 7);
+  // Deterministic across repeated runs (ignoring elapsedMs)
+  assert.deepEqual({ ...d1, elapsedMs: 0 }, { ...d2, elapsedMs: 0 });
+  // Hard Fearless ban carryover stays legal in G5
+  assert.equal(d1.nextGameCarryover.baseline.guaranteedStatus, 'stays-legal');
+  assert.match(d1.nextGameCarryover.baseline.guaranteedLabel, /Hard locks picks, not bans/i);
+  console.log(`SENSITIVITY G4 BB1 (Hard): base=${d1.baseline.topChampId} (U=${d1.baseline.utility}, margin=${d1.baseline.marginOverSecond}) flips=${d1.flipsCount}/${d1.totalPerturbations} (${d1.stability}) freq=${JSON.stringify(d1.rankFrequency)} ${d1.elapsedMs}ms`);
+
+  // Verify G4 BP1 (pick step) marks guaranteed locked-both under Hard Fearless
+  const g4Pick = structuredClone(g4Hard);
+  advanceTo(g4Pick, 6);
+  const dPick = analyzeRecommendationSensitivity(g4Pick, defTeams, g4Ctx);
+  assert.equal(dPick.available, true);
+  assert.equal(dPick.baseline.rootStepLabel, 'BP1');
+  assert.equal(dPick.nextGameCarryover.baseline.guaranteedStatus, 'locked-both');
+  assert.equal(dPick.calibrated, false);
+
+  // Verify Ironman ban step marks locked-both
+  const iron = createDraftSeries({ mode: 'ironman', bestOf: 5, blueTeamId: blueId, redTeamId: redId });
+  const dIron = analyzeRecommendationSensitivity(iron, teamsById, liveContext);
+  assert.equal(dIron.available, true);
+  assert.equal(dIron.nextGameCarryover.baseline.guaranteedStatus, 'locked-both');
+
+  // Verify closed series returns UNAVAILABLE safely
+  const closed = createDraftSeries({ mode: 'standard', bestOf: 1, blueTeamId: blueId, redTeamId: redId });
+  advanceTo(closed, 20);
+  lockGameAndAdvance(closed, 'blue');
+  const dClosed = analyzeRecommendationSensitivity(closed, teamsById, null);
+  assert.equal(dClosed.available, false);
+  assert.equal(dClosed.calibrated, false);
+  assert.equal(dClosed.stability, 'UNAVAILABLE');
+});
+
+test('Stage 2: G4 BB1 SENSITIVE vs G4 BB2 STABLE + Beam vs Simple 1-ply reproducible comparison (no invented gains)', () => {
+  const defDs = buildSyntheticDataset();
+  const defTeams = new Map(defDs.teams.map((t) => [t.id, t]));
+  const g4 = simulateFullBo5Script({ teamA: defDs.teams[0], teamB: defDs.teams[1], mode: 'hard', stopAfter: 3 });
+  const ctxAt = (s, dSet) => {
+    const st = DRAFT_STEPS[s.current.stepIdx];
+    return {
+      allyMetrics: computeTeamMetrics(dSet, st.side === 'blue' ? s.blueTeamId : s.redTeamId, { halfLifeDays: 30 }),
+      oppMetrics: computeTeamMetrics(dSet, st.side === 'blue' ? s.redTeamId : s.blueTeamId, { halfLifeDays: 30 })
+    };
+  };
+
+  // BB1 flips 2/6 (SENSITIVE: depth=2 & no-live-wr flip Corki -> Maokai)
+  const bb1 = analyzeRecommendationSensitivity(g4, defTeams, ctxAt(g4, defDs));
+  assert.equal(bb1.baseline.topChampId, 'Corki');
+  assert.equal(bb1.stability, 'SENSITIVE');
+  assert.equal(bb1.flipsCount, 2);
+  assert.deepEqual(bb1.scenarios.filter((x) => x.changedFromBaseline).map((x) => x.id), ['shallow-depth', 'no-live-wr']);
+  assert.match(bb1.plainHeadline, /Corki leads #2 by \+0\.4 utility pts \(not win%\)/i);
+  assert.match(bb1.plainHeadline, /flips to Maokai when/i);
+  assert.match(bb1.plainHeadline, /shallower search \(2-ply\)/i);
+  assert.match(bb1.plainHeadline, /ignoring small-sample live win-rate history/i);
+  assert.match(bb1.g5Consequence, /G5 \(HARD\):.*Maokai stays legal.*Corki left open/i);
+  assert.match(bb1.sampleUncertainty.label, /4g decided.*Low confidence/i);
+  assert.equal(bb1.decisionSnapshot.calibrated, false);
+  assert.equal(bb1.decisionSnapshot.plainHeadline, bb1.plainHeadline);
+
+  // Advance BB1 (Corki) + RB1 (Ambessa) -> BB2 is genuinely STABLE (0/6 flips, Maokai margin > 10)
+  const g4Bb2 = structuredClone(g4);
+  applyDraftAction(g4Bb2, bb1.baseline.topChampId);
+  const rb1 = analyzeRecommendationSensitivity(g4Bb2, defTeams, ctxAt(g4Bb2, defDs));
+  applyDraftAction(g4Bb2, rb1.baseline.topChampId);
+  const bb2 = analyzeRecommendationSensitivity(g4Bb2, defTeams, ctxAt(g4Bb2, defDs));
+  assert.equal(bb2.baseline.rootStepLabel, 'BB2');
+  assert.equal(bb2.baseline.topChampId, 'Maokai');
+  assert.equal(bb2.stability, 'STABLE');
+  assert.equal(bb2.flipsCount, 0);
+  assert.ok(bb2.baseline.marginOverSecond >= 5);
+  assert.match(bb2.plainHeadline, /Maokai stayed #1 across all 6 tested assumptions.*utility pts \(not win%\)/i);
+
+  // Compare Beam (depth=3, λ=0.45, μ=0.35) vs Simple 1-ply (depth=1, λ=0, μ=0) across 3 reproducible seeds
+  const rows = [];
+  for (const seed of [202612, 42, 777]) {
+    const dSeed = buildSyntheticDataset(seed);
+    const tMap = new Map(dSeed.teams.map((t) => [t.id, t]));
+    const sG4 = simulateFullBo5Script({ teamA: dSeed.teams[0], teamB: dSeed.teams[1], mode: 'hard', stopAfter: 3 });
+    for (const target of [0, 6]) {
+      const tmp = structuredClone(sG4);
+      for (let k = 0; k < target; k++) {
+        applyDraftAction(tmp, runFearlessLookahead(tmp, tMap, null, { searchDepth: 1, lambda: 0, mu: 0 }).candidates[0].champId);
+      }
+      const ctx = ctxAt(tmp, dSeed);
+      const beam = runFearlessLookahead(tmp, tMap, ctx, { searchDepth: 3, lambda: 0.45, mu: 0.35 }).candidates[0];
+      const simple = runFearlessLookahead(tmp, tMap, ctx, { searchDepth: 1, lambda: 0, mu: 0 }).candidates[0];
+      assert.equal(applyDraftAction(structuredClone(tmp), beam.champId).ok, true);
+      assert.equal(applyDraftAction(structuredClone(tmp), simple.champId).ok, true);
+      rows.push({ seed, step: DRAFT_STEPS[tmp.current.stepIdx].label, beam: beam.champId, simple: simple.champId, same: beam.champId === simple.champId });
+    }
+  }
+  assert.equal(rows.length, 6);
+  assert.ok(rows.some((r) => r.same) && rows.some((r) => !r.same), 'Suite must capture both agreement and divergence trade-offs');
 });
 
 console.log(`\nALL ${passed} LOOKAHEAD MULTI-PLY TESTS PASSED`);

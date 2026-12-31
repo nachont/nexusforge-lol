@@ -12,9 +12,10 @@ export function auditGridFeedHealth(parsedReport) {
     score -= 18;
     issues.push({ level: 'HIGH', msg: `Excluded ${parsedReport.invalidSessionsFiltered} invalid session(s) (valid: false).` });
   }
-  if (parsedReport.unknownValidityFiltered > 0) {
+  const unknownCount = Math.max(parsedReport.unknownValidityFiltered || 0, parsedReport.unknownSessionsFiltered || 0);
+  if (unknownCount > 0) {
     score -= 14;
-    issues.push({ level: 'HIGH', msg: `Excluded ${parsedReport.unknownValidityFiltered} unverified session(s) (unknown valid flag).` });
+    issues.push({ level: 'HIGH', msg: `Excluded ${unknownCount} unverified session(s) (unknown valid flag).` });
   }
   if (parsedReport.multiSessionDetected) {
     score -= 8;
@@ -27,6 +28,23 @@ export function auditGridFeedHealth(parsedReport) {
   if (parsedReport.duplicateEnvelopes > 0) {
     score -= 6;
     issues.push({ level: 'MEDIUM', msg: `Deduplicated ${parsedReport.duplicateEnvelopes} duplicate envelope(s).` });
+  }
+  if (parsedReport.invalidEnvelopes > 0) {
+    score -= 12;
+    const rDetail = parsedReport.invalidEnvelopeReasons && typeof parsedReport.invalidEnvelopeReasons === 'object'
+      ? Object.entries(parsedReport.invalidEnvelopeReasons).map(([k, v]) => `${k}=${v}`).join(', ')
+      : '';
+    issues.push({ level: 'HIGH', msg: `Rejected ${parsedReport.invalidEnvelopes} invalid/cross-series envelope(s)${rDetail ? ` (${rDetail})` : ''} without mutating active state.` });
+  }
+  if (parsedReport.ambiguousEvents > 0) {
+    score -= 10;
+    const aDetail = parsedReport.ambiguousEventReasons && typeof parsedReport.ambiguousEventReasons === 'object'
+      ? Object.entries(parsedReport.ambiguousEventReasons).map(([k, v]) => `${k}=${v}`).join(', ')
+      : '';
+    const orphanNote = parsedReport.orphanedEvents > 0
+      ? `; includes ${parsedReport.orphanedEvents} orphaned event(s) after game rollback or final-state replacement`
+      : '';
+    issues.push({ level: 'HIGH', msg: `Excluded ${parsedReport.ambiguousEvents} event(s) with missing or ambiguous game attribution${aDetail ? ` (${aDetail})` : ''}${orphanNote} (never duplicated or reassigned).` });
   }
   if (parsedReport.truncatedLines > 0) {
     score -= 15;
@@ -51,7 +69,7 @@ export function auditGridFeedHealth(parsedReport) {
 
   score = Math.max(0, score);
   const grade = score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 55 ? 'C' : 'D';
-  const mode = (parsedReport.truncatedLines > 0 || parsedReport.sequenceGaps > 0 || parsedReport.unknownValidityFiltered > 0 || parsedReport.unknownSessionsFiltered > 0 || parsedFeedEmpty(parsedReport))
+  const mode = (parsedReport.ambiguousEvents > 0 || parsedReport.invalidEnvelopes > 0 || parsedReport.truncatedLines > 0 || parsedReport.sequenceGaps > 0 || parsedReport.unknownValidityFiltered > 0 || parsedReport.unknownSessionsFiltered > 0 || parsedFeedEmpty(parsedReport))
     ? 'INCOMPLETE FEED'
     : 'LOCAL GRID DATA';
   return { score, grade, status: score >= 75 ? 'HEALTHY' : score >= 50 ? 'CAUTION' : 'DEGRADED', mode, issues };

@@ -11,6 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Fail if proprietary GRID data files are committed
         run: |
           LEAKS=$(git ls-files | grep -Ei '\.(csv|db|sqlite3|zst|jsonl|parquet|sqlite|duckdb)$|stl-hackathon-2026-grid-starter|^meta/|^val/|^lol/|^data/grid-cache/' || true)
@@ -20,6 +23,8 @@ jobs:
             exit 1
           fi
           echo "PASS: Zero proprietary GRID data files in repository."
+      - name: Fail if custom-named ETL or protected GRID JSON reports are committed
+        run: python tools/check_report_leaks.py --git
       - name: Verify no static HTML/JS embeds forbidden GRID extracts
         run: |
           if git grep -En "stl-hackathon-2026-grid-starter.*\.zst|events_[0-9]+_grid\.jsonl" -- '*.js' '*.html' ':!tests/' ':!src/engines/'; then
@@ -41,14 +46,30 @@ jobs:
       - run: node tests/privacy.mjs
       - run: node tests/pool.mjs
       - run: node tests/series.mjs
+      - run: node tests/series-closure.mjs
       - run: node tests/simulation.mjs
       - run: node tests/holdout.mjs
       - run: node tests/scouting.mjs
       - run: node tests/integrity.mjs
       - run: node tests/hardening.mjs
+      - run: node tests/coach-workflows.mjs
+      - run: node tests/stages-55-57.mjs
+      - run: node tests/catalog-outside.mjs
+      - run: node tests/role-provenance.mjs
+      - run: node tests/side-provenance.mjs
+      - run: node tests/character-id-provenance.mjs
+      - run: node tests/player-role-aggregation.mjs
       - run: npm install --no-save --ignore-scripts playwright@1.62.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/coach.cjs
+      - run: node tests/coach-e2e.cjs
+      - run: node tests/judge-audit.cjs
+      - run: node tests/judge-flow.cjs
+      - run: node tests/validation-journeys.cjs
+      - run: node tests/stages-55-57.cjs
+      - run: node tests/stage-68-keyboard-flow.cjs assert
+      - run: node tests/stage-71-pure-keyboard.cjs
+      - run: node tests/stage-72-73-print-parity.cjs assert
 
   python-etl-tests:
     name: Python ETL Unit Tests
@@ -61,5 +82,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install zstandard==0.26.0
+      - run: python -m pip install -r tools/requirements.txt
       - run: python -m unittest discover -s tools/tests -v

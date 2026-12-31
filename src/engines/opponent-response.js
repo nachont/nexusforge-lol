@@ -8,7 +8,8 @@ import { getUnavailableInCurrentGame, solveRoleAssignment } from './fearless-eng
 export function predictOpponentResponses(series, oppTeam, allySide, candidateChampId = null, limit = 4) {
   const oppSide = allySide === 'blue' ? 'red' : 'blue';
   const unavail = getUnavailableInCurrentGame(series, oppSide);
-  if (candidateChampId) unavail.add(candidateChampId);
+  const unavailFolded = new Set([...unavail].map((x) => String(x).toLowerCase()));
+  if (candidateChampId) unavailFolded.add(String(candidateChampId).toLowerCase());
 
   const oppPicks = oppSide === 'blue' ? series.current.bluePicks : series.current.redPicks;
   const filledRoles = new Set(Object.keys(solveRoleAssignment(oppPicks).assignment));
@@ -17,7 +18,7 @@ export function predictOpponentResponses(series, oppTeam, allySide, candidateCha
 
   const list = [];
   for (const ch of CHAMPIONS) {
-    if (unavail.has(ch.id)) continue;
+    if (unavailFolded.has(ch.id.toLowerCase())) continue;
     let threat = ch.metaTier === 'S' ? 22 : ch.metaTier === 'A' ? 14 : 6;
     const reasons = [];
     if (!filledRoles.has(ch.primaryRole)) { threat += 16; reasons.push(`Open ${ch.primaryRole}`); }

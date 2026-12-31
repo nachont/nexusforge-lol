@@ -17,8 +17,8 @@ export const HALF_LIFE_OPTIONS = [
  * Example: 4 wins / 4 games with alpha=5, beta=5 -> (4+5)/(4+10) = 64.3% (Low confidence).
  */
 export function adjustedWinRate(wins, games, alpha = DEFAULT_PRIOR.alpha, beta = DEFAULT_PRIOR.beta) {
-  const w = Number.isFinite(wins) && wins > 0 ? wins : 0;
   const g = Number.isFinite(games) && games > 0 ? games : 0;
+  const w = Math.min(g, Number.isFinite(wins) && wins > 0 ? wins : 0);
   const a = Number.isFinite(alpha) && alpha > 0 ? alpha : DEFAULT_PRIOR.alpha;
   const b = Number.isFinite(beta) && beta > 0 ? beta : DEFAULT_PRIOR.beta;
   return (w + a) / (g + a + b);
@@ -29,8 +29,10 @@ export function adjustedWinRate(wins, games, alpha = DEFAULT_PRIOR.alpha, beta =
  * using Wilson/normal-on-posterior variance (safe for small samples & 0 observations).
  */
 export function betaCredibleInterval(wins, games, alpha = DEFAULT_PRIOR.alpha, beta = DEFAULT_PRIOR.beta, z = 1.96) {
-  const aPost = Math.max(0.01, alpha + Math.max(0, wins || 0));
-  const bPost = Math.max(0.01, beta + Math.max(0, (games || 0) - (wins || 0)));
+  const g = Number.isFinite(games) && games > 0 ? games : 0;
+  const w = Math.min(g, Number.isFinite(wins) && wins > 0 ? wins : 0);
+  const aPost = Math.max(0.01, alpha + w);
+  const bPost = Math.max(0.01, beta + (g - w));
   const total = aPost + bPost;
   const mean = aPost / total;
   const variance = (aPost * bPost) / (total * total * (total + 1));
@@ -73,7 +75,9 @@ export function effectiveSampleSize(weights) {
  * Each observation: { won: boolean, ageDays?: number }.
  */
 export function estimateWeightedWinRate(observations, { halfLifeDays = 30, alpha = 5, beta = 5 } = {}) {
-  if (!Array.isArray(observations) || !observations.length) {
+  const validObs = Array.isArray(observations) ? observations.filter((o) => o && typeof o.won === 'boolean') : [];
+  const droppedInvalid = Array.isArray(observations) ? observations.length - validObs.length : 0;
+  if (!validObs.length) {
     const ci = betaCredibleInterval(0, 0, alpha, beta);
     return {
       observedWr: null,
@@ -85,16 +89,17 @@ export function estimateWeightedWinRate(observations, { halfLifeDays = 30, alpha
       ciHigh: ci.high,
       confidence: 'None',
       prior: { alpha, beta },
-      halfLifeDays
+      halfLifeDays,
+      ...(droppedInvalid > 0 ? { droppedInvalid } : {})
     };
   }
-  const allDated = observations.every((o) => Number.isFinite(o.ageDays));
+  const allDated = validObs.every((o) => Number.isFinite(o.ageDays));
   const useDecay = Number.isFinite(halfLifeDays) && halfLifeDays !== Infinity && allDated;
   let wWins = 0;
   let wTotal = 0;
   let rawWins = 0;
   const weights = [];
-  for (const o of observations) {
+  for (const o of validObs) {
     const w = useDecay ? recencyWeight(o.ageDays, halfLifeDays) : 1;
     weights.push(w);
     wTotal += w;
@@ -103,9 +108,9 @@ export function estimateWeightedWinRate(observations, { halfLifeDays = 30, alpha
   const nEff = effectiveSampleSize(weights);
   const ci = betaCredibleInterval(wWins, wTotal, alpha, beta);
   return {
-    observedWr: rawWins / observations.length,
+    observedWr: rawWins / validObs.length,
     adjustedWr: ci.mean,
-    games: observations.length,
+    games: validObs.length,
     weightedGames: Number(wTotal.toFixed(2)),
     effectiveN: Number(nEff.toFixed(2)),
     ciLow: ci.low,
@@ -113,7 +118,8 @@ export function estimateWeightedWinRate(observations, { halfLifeDays = 30, alpha
     confidence: classifyConfidence(nEff),
     prior: { alpha, beta },
     halfLifeDays,
-    recencyApplied: useDecay
+    recencyApplied: useDecay,
+    ...(droppedInvalid > 0 ? { droppedInvalid } : {})
   };
 }
 
@@ -122,20 +128,33 @@ export function estimateWeightedWinRate(observations, { halfLifeDays = 30, alpha
  * `excludeGameIds` so the same game is never double-counted!
  */
 export function buildContextualPrior(allObs, excludeGameIds = new Set(), strength = 10) {
+  const safeStrength = Number.isFinite(strength) && strength > 0 ? strength : 10;
+  const excl = excludeGameIds instanceof Set ? excludeGameIds : new Set();
   let wins = 0;
   let total = 0;
-  for (const o of allObs || []) {
-    if (o.gameId && excludeGameIds.has(o.gameId)) continue;
+  let droppedInvalid = 0;
+  for (const o of Array.isArray(allObs) ? allObs : []) {
+    if (!o || typeof o !== 'object' || typeof o.won !== 'boolean') { droppedInvalid++; continue; }
+    if (o.gameId && excl.has(o.gameId)) continue;
     total++;
     if (o.won) wins++;
   }
-  if (total < 3) return { alpha: strength / 2, beta: strength / 2, source: 'uninformative-default', sampleSize: total };
+  if (total < 3) {
+    return {
+      alpha: safeStrength / 2,
+      beta: safeStrength / 2,
+      source: 'uninformative-default',
+      sampleSize: total,
+      ...(droppedInvalid > 0 ? { droppedInvalid } : {})
+    };
+  }
   const p = Math.max(0.15, Math.min(0.85, wins / total));
   return {
-    alpha: Number((p * strength).toFixed(2)),
-    beta: Number(((1 - p) * strength).toFixed(2)),
+    alpha: Number((p * safeStrength).toFixed(2)),
+    beta: Number(((1 - p) * safeStrength).toFixed(2)),
     source: 'empirical-contextual',
-    sampleSize: total
+    sampleSize: total,
+    ...(droppedInvalid > 0 ? { droppedInvalid } : {})
   };
 }
 
@@ -162,10 +181,10 @@ export function metricValue(value, { available = value !== null && value !== und
 
 export function formatMetric(metric, suffix = '', prefixPlus = false) {
   if (metric && typeof metric === 'object' && 'available' in metric) {
-    if (!metric.available || metric.value === null) return 'N/A';
+    if (!metric.available || metric.value === null || (typeof metric.value === 'number' && !Number.isFinite(metric.value))) return 'N/A';
     const v = metric.value;
     return `${prefixPlus && v > 0 ? '+' : ''}${v}${suffix}`;
   }
-  if (metric === null || metric === undefined || Number.isNaN(metric)) return 'N/A';
+  if (metric === null || metric === undefined || (typeof metric === 'number' && !Number.isFinite(metric))) return 'N/A';
   return `${prefixPlus && metric > 0 ? '+' : ''}${metric}${suffix}`;
 }

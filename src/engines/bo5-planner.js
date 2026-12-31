@@ -9,22 +9,38 @@ import {
   DRAFT_STEPS, createDraftSeries, getLockedChampions,
   applyDraftAction, lockGameAndAdvance, getDraftRecommendations
 } from './fearless-engine.js';
+import { solveExactRoleCoverage } from './pool-pressure.js';
 
-export function computeRemainingPoolByRole(series) {
-  const locked = getLockedChampions(series);
+export function computeRemainingPoolByRole(series, side = null) {
+  const locked = getLockedChampions(series, side);
+  const lockedFolded = new Set([...locked].map((x) => String(x).toLowerCase()));
   const usedNow = new Set([
     ...series.current.blueBans, ...series.current.redBans,
     ...series.current.bluePicks, ...series.current.redPicks
-  ]);
+  ].map((x) => String(x).toLowerCase()));
+  const allAvailMeta = CHAMPIONS.filter((c) => {
+    if (c.metaTier !== 'S' && c.metaTier !== 'A') return false;
+    const k = c.id.toLowerCase();
+    return !lockedFolded.has(k) && !usedNow.has(k);
+  });
+  const exact = solveExactRoleCoverage(allAvailMeta, ROLES);
   return ROLES.map((role) => {
     const roleChamps = CHAMPIONS.filter((c) => c.roles.includes(role) && (c.metaTier === 'S' || c.metaTier === 'A'));
-    const avail = roleChamps.filter((c) => !locked.has(c.id) && !usedNow.has(c.id));
+    const avail = roleChamps.filter((c) => {
+      const k = c.id.toLowerCase();
+      return !lockedFolded.has(k) && !usedNow.has(k);
+    });
     const sLeft = avail.filter((c) => c.metaTier === 'S').length;
+    const disjoint = exact.counts[role] ?? 0;
     const status = sLeft >= 3 ? 'HEALTHY' : sLeft >= 1 ? 'TIGHT' : 'CRITICAL';
     return {
       role,
       totalMeta: roleChamps.length,
       availableMeta: avail.length,
+      disjointMetaAssigned: disjoint,
+      exactFullRosters: exact.exactFullRosters,
+      overestimatedByFlex: avail.length > disjoint,
+      isBottleneck: exact.bottleneckRoles.includes(role),
       sTierLeft: sLeft,
       status
     };

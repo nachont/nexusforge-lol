@@ -11,31 +11,32 @@ export function computeLaneMatchup(dataset, { role, allyChamp, enemyChamp, allyT
   const obs = [];
   const directGames = [];
 
-  let allDated = true;
+  let allMatchedDated = true;
   for (const g of dataset?.games || []) {
     if (!g || g.valid === false) continue;
     const ws = g.winnerSide === 'blue' || g.winnerSide === 'red' ? g.winnerSide : null;
     if (!ws) continue;
     if (g.winnerTeamId != null && g.winnerTeamId !== '' && g.blueTeamId && g.redTeamId && g.blueTeamId !== g.redTeamId) {
       const idSide = String(g.winnerTeamId) === String(g.blueTeamId) ? 'blue' : String(g.winnerTeamId) === String(g.redTeamId) ? 'red' : null;
-      if (idSide && idSide !== ws) continue;
+      if (!idSide || idSide !== ws) continue;
     }
     const bPick = (g.bluePicks || []).find((p) => p?.role === role);
     const rPick = (g.redPicks || []).find((p) => p?.role === role);
     if (!bPick || !rPick) continue;
 
     const hasAge = Number.isFinite(g.ageDays);
-    if (!hasAge) allDated = false;
     const age = hasAge ? Math.max(0, g.ageDays) : 0;
     const patchBoost = patch && g.patch === patch ? 1 : 0.7;
 
     if (bPick.champId === allyChamp && rPick.champId === enemyChamp) {
+      if (!hasAge) allMatchedDated = false;
       const won = ws === 'blue';
-      obs.push({ won, ageDays: age / patchBoost, gameId: g.gameId });
+      obs.push({ won, ageDays: hasAge ? age / patchBoost : null, gameId: g.gameId });
       directGames.push({ gameId: g.gameId, won, side: 'blue', patch: g.patch });
     } else if (rPick.champId === allyChamp && bPick.champId === enemyChamp) {
+      if (!hasAge) allMatchedDated = false;
       const won = ws === 'red';
-      obs.push({ won, ageDays: age / patchBoost, gameId: g.gameId });
+      obs.push({ won, ageDays: hasAge ? age / patchBoost : null, gameId: g.gameId });
       directGames.push({ gameId: g.gameId, won, side: 'red', patch: g.patch });
     }
   }
@@ -54,7 +55,7 @@ export function computeLaneMatchup(dataset, { role, allyChamp, enemyChamp, allyT
   const alpha = Number((priorCenter * 10).toFixed(2));
   const beta = Number(((1 - priorCenter) * 10).toFixed(2));
 
-  const est = estimateWeightedWinRate(obs, { halfLifeDays: allDated ? halfLifeDays : Infinity, alpha, beta });
+  const est = estimateWeightedWinRate(obs, { halfLifeDays: allMatchedDated ? halfLifeDays : Infinity, alpha, beta });
   const hasDirectEvidence = obs.length > 0;
 
   // Optional player/team context separation
@@ -71,6 +72,9 @@ export function computeLaneMatchup(dataset, { role, allyChamp, enemyChamp, allyT
     directGames: obs.length,
     observedWr: hasDirectEvidence ? Number((est.observedWr * 100).toFixed(1)) : null,
     adjustedWr: hasDirectEvidence ? Number((est.adjustedWr * 100).toFixed(1)) : null,
+    ciLow: hasDirectEvidence ? Number((est.ciLow * 100).toFixed(1)) : null,
+    ciHigh: hasDirectEvidence ? Number((est.ciHigh * 100).toFixed(1)) : null,
+    recencyApplied: hasDirectEvidence ? Boolean(est.recencyApplied) : false,
     effectiveN: est.effectiveN,
     confidence: hasDirectEvidence ? est.confidence : 'None (No direct games)',
     components: {

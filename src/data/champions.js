@@ -142,6 +142,17 @@ export const CHAMPIONS = RAW_CHAMPS.map((row) => {
 });
 
 export const CHAMP_MAP = new Map(CHAMPIONS.map((c) => [c.id, c]));
+export const CURATED_CHAMPION_COUNT = RAW_CHAMPS.length;
+
+export function getChampionCoverageCounts() {
+  let curated = 0;
+  let heuristic = 0;
+  for (const c of CHAMPIONS) {
+    if (c.roleSource === 'curated') curated++;
+    else heuristic++;
+  }
+  return { curated, heuristic, total: CHAMPIONS.length };
+}
 
 let ddragonVersion = '16.24.1';
 const ICON_ID_FIX = {

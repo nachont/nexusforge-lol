@@ -122,7 +122,7 @@
   padding: 10px 16px; border-bottom: 1px solid var(--border); cursor: pointer;
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
 }
-.cmd-item:hover { background: var(--c9-blue-soft); }
+.cmd-item:hover, .cmd-item:focus-visible { background: var(--c9-blue-soft); outline: 2px solid var(--cyan); outline-offset: -2px; }
 
 @media (max-width: 1100px) {
   .grid-2, .grid-3, .grid-4, .grid-5, .grid-asym { grid-template-columns: 1fr; }

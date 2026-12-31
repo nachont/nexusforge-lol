@@ -46,7 +46,11 @@ function filterValidPairs(preds, labels) {
   return { preds: cleanP, labels: cleanY, dropped: preds.length - cleanP.length };
 }
 
-export function brierScore(preds, labels) {
+const TIE_EPS = 1e-12;
+const LOGLOSS_EPS = 1e-12;
+const DEFAULT_MIN_MEANINGFUL_DELTA = 0.001;
+
+export function brierScoreRaw(preds, labels) {
   const clean = filterValidPairs(preds, labels);
   if (!clean || !clean.preds.length) return null;
   let sum = 0;
@@ -54,19 +58,28 @@ export function brierScore(preds, labels) {
     const d = clean.preds[i] - clean.labels[i];
     sum += d * d;
   }
-  return Number((sum / clean.preds.length).toFixed(4));
+  return sum / clean.preds.length;
+}
+
+export function brierScore(preds, labels) {
+  const raw = brierScoreRaw(preds, labels);
+  return raw === null ? null : Number(raw.toFixed(4));
+}
+
+export function logLossRaw(preds, labels) {
+  const clean = filterValidPairs(preds, labels);
+  if (!clean || !clean.preds.length) return null;
+  let sum = 0;
+  for (let i = 0; i < clean.preds.length; i++) {
+    const p = Math.max(LOGLOSS_EPS, Math.min(1 - LOGLOSS_EPS, clean.preds[i]));
+    sum += -(clean.labels[i] * Math.log(p) + (1 - clean.labels[i]) * Math.log(1 - p));
+  }
+  return sum / clean.preds.length;
 }
 
 export function logLoss(preds, labels) {
-  const clean = filterValidPairs(preds, labels);
-  if (!clean || !clean.preds.length) return null;
-  const eps = 1e-6;
-  let sum = 0;
-  for (let i = 0; i < clean.preds.length; i++) {
-    const p = Math.max(eps, Math.min(1 - eps, clean.preds[i]));
-    sum += -(clean.labels[i] * Math.log(p) + (1 - clean.labels[i]) * Math.log(1 - p));
-  }
-  return Number((sum / clean.preds.length).toFixed(4));
+  const raw = logLossRaw(preds, labels);
+  return raw === null ? null : Number(raw.toFixed(4));
 }
 
 export function calibrationCurve(preds, labels, bins = 5) {
@@ -193,10 +206,13 @@ function buildAtomicChronologicalBlocks(items, groupBy = 'series-and-day') {
   const hasAnyDay = annotated.some((a) => a.dayKey !== null);
 
   if (!hasAnySeries && !hasAnyDay) {
+    const datedOnly = hasAnyTs ? annotated.filter((a) => a.ts !== null) : annotated;
+    if (hasAnyTs) datedOnly.sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.idx - b.idx));
     return {
-      blocks: annotated.map((a) => [a]),
+      blocks: datedOnly.map((a) => [a]),
       ordering: hasAnyTs ? 'timestamp' : 'fallback-index',
-      hasGrouping: false
+      hasGrouping: false,
+      undatedExcluded: hasAnyTs ? annotated.length - datedOnly.length : 0
     };
   }
 
@@ -232,7 +248,7 @@ function buildAtomicChronologicalBlocks(items, groupBy = 'series-and-day') {
     groupMap.get(root).push(annotated[i]);
   }
 
-  const blocks = [...groupMap.values()].map((members) => {
+  const allBlocks = [...groupMap.values()].map((members) => {
     members.sort((a, b) => {
       if (a.ts !== null && b.ts !== null && a.ts !== b.ts) return a.ts - b.ts;
       return a.idx - b.idx;
@@ -241,25 +257,56 @@ function buildAtomicChronologicalBlocks(items, groupBy = 'series-and-day') {
     return {
       members,
       earliestTs: tsValues.length ? Math.min(...tsValues) : null,
+      latestTs: tsValues.length ? Math.max(...tsValues) : null,
+      hasUndatedMember: members.some((m) => m.ts === null),
       earliestIdx: Math.min(...members.map((m) => m.idx))
     };
   });
+
+  // Never mix undated blocks into a chronological split (prevents unknown-date items
+  // from silently landing inside the validation holdout).
+  const blocks = hasAnyTs
+    ? allBlocks.filter((b) => b.earliestTs !== null && !b.hasUndatedMember)
+    : allBlocks;
+  const undatedExcluded = hasAnyTs
+    ? allBlocks
+      .filter((b) => b.earliestTs === null || b.hasUndatedMember)
+      .reduce((sum, b) => sum + b.members.length, 0)
+    : 0;
 
   // Strict chronological ordering by earliest timestamp (falling back to original array order).
   blocks.sort((a, b) => {
     if (a.earliestTs !== null && b.earliestTs !== null && a.earliestTs !== b.earliestTs) {
       return a.earliestTs - b.earliestTs;
     }
-    if (a.earliestTs !== null && b.earliestTs === null) return -1;
-    if (a.earliestTs === null && b.earliestTs !== null) return 1;
     return a.earliestIdx - b.earliestIdx;
   });
 
   return {
     blocks: blocks.map((b) => b.members),
+    blockMeta: blocks.map((b) => ({ earliestTs: b.earliestTs, latestTs: b.latestTs })),
     ordering: hasAnyTs ? 'timestamp' : 'fallback-index',
-    hasGrouping: true
+    hasGrouping: true,
+    undatedExcluded
   };
+}
+
+function chooseBlockSplitByCutoff(blockMeta, cutoffTs) {
+  if (!Array.isArray(blockMeta) || blockMeta.length < 2 || !Number.isFinite(cutoffTs)) {
+    return { cut: null, straddled: false };
+  }
+  let cut = 0;
+  for (let i = 0; i < blockMeta.length; i++) {
+    const bm = blockMeta[i];
+    if (bm.earliestTs === null || bm.latestTs === null) return { cut: null, straddled: true };
+    if (bm.earliestTs <= cutoffTs && bm.latestTs > cutoffTs) return { cut: null, straddled: true };
+    if (bm.latestTs <= cutoffTs) {
+      if (i !== cut) return { cut: null, straddled: true };
+      cut++;
+    }
+  }
+  if (cut === 0 || cut === blockMeta.length) return { cut: null, straddled: false };
+  return { cut, straddled: false };
 }
 
 function chooseBlockSplit(blocks, trainRatio = 0.7) {
@@ -280,7 +327,7 @@ function chooseBlockSplit(blocks, trainRatio = 0.7) {
   return bestCut;
 }
 
-function computeLeakageAudit(trainItems, valItems, ordering, groupsTrain, groupsVal) {
+function computeLeakageAudit(trainItems, valItems, ordering, groupsTrain, groupsVal, undatedExcluded = 0) {
   const trainSeries = new Set(trainItems.map(extractSeriesKey).filter(Boolean));
   const valSeries = new Set(valItems.map(extractSeriesKey).filter(Boolean));
   const sharedSeriesIds = [...trainSeries].filter((id) => valSeries.has(id)).sort();
@@ -289,6 +336,12 @@ function computeLeakageAudit(trainItems, valItems, ordering, groupsTrain, groups
   const valDays = new Set(valItems.map(extractDayKey).filter(Boolean));
   const sharedDays = [...trainDays].filter((d) => valDays.has(d)).sort();
 
+  const trainTs = trainItems.map(parseTimestampMs).filter((t) => t !== null);
+  const valTs = valItems.map(parseTimestampMs).filter((t) => t !== null);
+  const maxTrainTs = trainTs.length ? Math.max(...trainTs) : null;
+  const minValTs = valTs.length ? Math.min(...valTs) : null;
+  const chronologicalOrderValid = ordering !== 'timestamp' || maxTrainTs === null || minValTs === null || maxTrainTs < minValTs;
+
   return {
     ordering,
     groupsTrain,
@@ -296,11 +349,20 @@ function computeLeakageAudit(trainItems, valItems, ordering, groupsTrain, groups
     sharedSeriesIds,
     sharedDays,
     zeroSeriesLeakage: sharedSeriesIds.length === 0,
-    zeroDayLeakage: sharedDays.length === 0
+    zeroDayLeakage: sharedDays.length === 0,
+    maxTrainTs,
+    minValTs,
+    chronologicalOrderValid,
+    undatedExcluded
   };
 }
 
-function scoreHoldout(trainSamples, valSamples, { totalInputCount, splitMode, leakageAudit, minSamples, reasonPrefix = '' }) {
+function round4(v) {
+  return v === null || !Number.isFinite(v) ? null : Number(v.toFixed(4));
+}
+
+function scoreHoldout(trainSamples, valSamples, { totalInputCount, splitMode, leakageAudit, minSamples, minMeaningfulDelta = DEFAULT_MIN_MEANINGFUL_DELTA, reasonPrefix = '' }) {
+  const safeMinDelta = Number.isFinite(minMeaningfulDelta) && minMeaningfulDelta >= 0 ? minMeaningfulDelta : DEFAULT_MIN_MEANINGFUL_DELTA;
   const cleanTrain = trainSamples.map(normalizeSample).filter(Boolean);
   const cleanVal = valSamples.map(normalizeSample).filter(Boolean);
   const validTotal = cleanTrain.length + cleanVal.length;
@@ -310,6 +372,11 @@ function scoreHoldout(trainSamples, valSamples, { totalInputCount, splitMode, le
     return {
       calibrated: false,
       beatsBaseline: false,
+      beatsPriorBaseline: false,
+      strictlyBeatsBaseline: false,
+      strictlyBeatsPriorBaseline: false,
+      comparisonStatus: 'insufficient-data',
+      minMeaningfulDelta: safeMinDelta,
       splitMode,
       label: 'Estimated Draft Advantage — Experimental simulation (not a validated match prediction)',
       sampleSize: validTotal,
@@ -322,9 +389,13 @@ function scoreHoldout(trainSamples, valSamples, { totalInputCount, splitMode, le
       logLoss: null,
       baselineBrier: null,
       baselineLogLoss: null,
+      priorRate: null,
+      priorBaselineBrier: null,
+      priorBaselineLogLoss: null,
       deltaBrier: null,
       deltaLogLoss: null,
       brierSkillScore: null,
+      rawMetrics: null,
       curve: [],
       model: fitLogisticModel([]),
       leakageAudit,
@@ -336,36 +407,95 @@ function scoreHoldout(trainSamples, valSamples, { totalInputCount, splitMode, le
   const preds = cleanVal.map((s) => predictLogistic(model, s.features));
   const labels = cleanVal.map((s) => s.label);
   const basePreds = cleanVal.map(() => 0.5);
+  // Keep naive train-prior probability at full IEEE-754 precision (never round before predicting!).
+  const priorRateRaw = cleanTrain.reduce((sum, s) => sum + s.label, 0) / cleanTrain.length;
+  const priorPreds = cleanVal.map(() => priorRateRaw);
 
-  const mBrier = brierScore(preds, labels);
-  const bBrier = brierScore(basePreds, labels);
-  const mLog = logLoss(preds, labels);
-  const bLog = logLoss(basePreds, labels);
-  const beatsBaseline = mBrier !== null && bBrier !== null && mLog !== null && bLog !== null && mBrier < bBrier && mLog < bLog;
-  const deltaBrier = (mBrier !== null && bBrier !== null) ? Number((mBrier - bBrier).toFixed(4)) : null;
-  const deltaLogLoss = (mLog !== null && bLog !== null) ? Number((mLog - bLog).toFixed(4)) : null;
-  const brierSkillScore = (mBrier !== null && bBrier !== null && bBrier > 0) ? Number((1 - mBrier / bBrier).toFixed(4)) : null;
+  const mBrierRaw = brierScoreRaw(preds, labels);
+  const bBrierRaw = brierScoreRaw(basePreds, labels);
+  const mLogRaw = logLossRaw(preds, labels);
+  const bLogRaw = logLossRaw(basePreds, labels);
+  const priorBrierRaw = brierScoreRaw(priorPreds, labels);
+  const priorLogRaw = logLossRaw(priorPreds, labels);
+
+  const deltaBrierRaw = (mBrierRaw !== null && bBrierRaw !== null) ? (mBrierRaw - bBrierRaw) : null;
+  const deltaLogLossRaw = (mLogRaw !== null && bLogRaw !== null) ? (mLogRaw - bLogRaw) : null;
+  const priorDeltaBrierRaw = (mBrierRaw !== null && priorBrierRaw !== null) ? (mBrierRaw - priorBrierRaw) : null;
+  const priorDeltaLogLossRaw = (mLogRaw !== null && priorLogRaw !== null) ? (mLogRaw - priorLogRaw) : null;
+  const bssRaw = (mBrierRaw !== null && bBrierRaw !== null && bBrierRaw > 0) ? (1 - mBrierRaw / bBrierRaw) : null;
+
+  // Separate full-precision numeric ordering (TIE_EPS) from non-trivial superiority margin (minMeaningfulDelta).
+  const hasAll = mBrierRaw !== null && bBrierRaw !== null && mLogRaw !== null && bLogRaw !== null;
+  const hasPrior = mBrierRaw !== null && priorBrierRaw !== null && mLogRaw !== null && priorLogRaw !== null;
+  const brierGain = hasAll ? (bBrierRaw - mBrierRaw) : -Infinity;
+  const logGain = hasAll ? (bLogRaw - mLogRaw) : -Infinity;
+  const priorBrierGain = hasPrior ? (priorBrierRaw - mBrierRaw) : -Infinity;
+  const priorLogGain = hasPrior ? (priorLogRaw - mLogRaw) : -Infinity;
+
+  const strictlyBeatsBaseline = hasAll && brierGain > TIE_EPS && logGain > TIE_EPS;
+  const strictlyBeatsPriorBaseline = hasPrior && priorBrierGain > TIE_EPS && priorLogGain > TIE_EPS;
+  const beatsBaseline = hasAll && brierGain >= safeMinDelta && logGain >= safeMinDelta && strictlyBeatsBaseline;
+  const beatsPriorBaseline = hasPrior && priorBrierGain >= safeMinDelta && priorLogGain >= safeMinDelta && strictlyBeatsPriorBaseline;
+
+  const isTie = hasAll && Math.abs(brierGain) <= TIE_EPS && Math.abs(logGain) <= TIE_EPS;
+  const comparisonStatus = !hasAll
+    ? 'insufficient-data'
+    : isTie
+      ? 'tie'
+      : beatsBaseline
+        ? 'lower-loss-above-margin'
+        : strictlyBeatsBaseline
+          ? 'negligible-difference'
+          : 'worse-or-mixed-vs-baseline';
+
+  const label = comparisonStatus === 'lower-loss-above-margin'
+    ? 'Experimental logistic fit lowered holdout loss vs 50% (not a statistical significance test)'
+    : comparisonStatus === 'negligible-difference'
+      ? `Negligible difference vs 50% baseline (< ${safeMinDelta} margin — do not treat as advantage)`
+      : comparisonStatus === 'tie'
+        ? 'Tied with 50% baseline out-of-sample — treat as heuristic'
+        : 'Experimental model (did not beat 50% baseline out-of-sample — treat as heuristic)';
 
   return {
     calibrated: false,
     beatsBaseline,
+    beatsPriorBaseline,
+    strictlyBeatsBaseline,
+    strictlyBeatsPriorBaseline,
+    comparisonStatus,
+    minMeaningfulDelta: safeMinDelta,
     splitMode,
-    label: beatsBaseline
-      ? 'Experimental logistic fit beat 50% on this holdout only'
-      : 'Experimental model (did not beat 50% baseline out-of-sample — treat as heuristic)',
+    label,
     sampleSize: validTotal,
     totalInputSize: totalInputCount,
     droppedSamples: Math.max(0, totalInputCount - validTotal),
     trainSize: cleanTrain.length,
     valSize: cleanVal.length,
     coverage,
-    brier: mBrier,
-    logLoss: mLog,
-    baselineBrier: bBrier,
-    baselineLogLoss: bLog,
-    deltaBrier,
-    deltaLogLoss,
-    brierSkillScore,
+    brier: round4(mBrierRaw),
+    logLoss: round4(mLogRaw),
+    baselineBrier: round4(bBrierRaw),
+    baselineLogLoss: round4(bLogRaw),
+    priorRate: round4(priorRateRaw),
+    priorBaselineBrier: round4(priorBrierRaw),
+    priorBaselineLogLoss: round4(priorLogRaw),
+    deltaBrier: round4(deltaBrierRaw),
+    deltaLogLoss: round4(deltaLogLossRaw),
+    brierSkillScore: round4(bssRaw),
+    rawMetrics: {
+      brier: mBrierRaw,
+      logLoss: mLogRaw,
+      baselineBrier: bBrierRaw,
+      baselineLogLoss: bLogRaw,
+      priorRate: priorRateRaw,
+      priorBaselineBrier: priorBrierRaw,
+      priorBaselineLogLoss: priorLogRaw,
+      deltaBrier: deltaBrierRaw,
+      deltaLogLoss: deltaLogLossRaw,
+      priorDeltaBrier: priorDeltaBrierRaw,
+      priorDeltaLogLoss: priorDeltaLogLossRaw,
+      brierSkillScore: bssRaw
+    },
     curve: calibrationCurve(preds, labels, 5),
     model,
     leakageAudit
@@ -377,37 +507,53 @@ function scoreHoldout(trainSamples, valSamples, { totalInputCount, splitMode, le
  * Automatically performs leak-free grouped split when samples contain `seriesId` or dates;
  * falls back cleanly to original chronological 70/30 index split when neither is present.
  */
-export function evaluateDraftCalibration(samples, { minSamples = 25, trainRatio = 0.7, groupBy = 'series-and-day' } = {}) {
+export function evaluateDraftCalibration(samples, { minSamples = 25, trainRatio = 0.7, groupBy = 'series-and-day', minMeaningfulDelta = DEFAULT_MIN_MEANINGFUL_DELTA } = {}) {
   const input = Array.isArray(samples) ? samples : [];
   if (!input.length) {
     return scoreHoldout([], [], {
       totalInputCount: 0,
       splitMode: 'empty',
       leakageAudit: computeLeakageAudit([], [], 'none', 0, 0),
-      minSamples
+      minSamples,
+      minMeaningfulDelta
     });
   }
 
-  const { blocks, ordering, hasGrouping } = buildAtomicChronologicalBlocks(input, groupBy);
+  const { blocks, blockMeta, ordering, hasGrouping, undatedExcluded = 0 } = buildAtomicChronologicalBlocks(input, groupBy);
   if (hasGrouping) {
     const cut = chooseBlockSplit(blocks, trainRatio);
     if (cut === null) {
-      const onlyItems = blocks[0].map((m) => m.item);
+      const onlyItems = blocks.length ? blocks[0].map((m) => m.item) : [];
       return scoreHoldout(onlyItems, [], {
         totalInputCount: input.length,
         splitMode: `grouped-${groupBy}`,
-        leakageAudit: computeLeakageAudit(onlyItems, [], ordering, 1, 0),
+        leakageAudit: computeLeakageAudit(onlyItems, [], ordering, blocks.length, 0, undatedExcluded),
         minSamples,
-        reasonPrefix: 'Need at least 2 distinct series/day groups for a leak-free holdout.'
+        minMeaningfulDelta,
+        reasonPrefix: undatedExcluded > 0
+          ? `Need at least 2 distinct dated series/day groups (${undatedExcluded} undated excluded).`
+          : 'Need at least 2 distinct series/day groups for a leak-free holdout.'
       });
     }
     const trainItems = blocks.slice(0, cut).flatMap((b) => b.map((m) => m.item));
     const valItems = blocks.slice(cut).flatMap((b) => b.map((m) => m.item));
+    const audit = computeLeakageAudit(trainItems, valItems, ordering, cut, blocks.length - cut, undatedExcluded);
+    if (!audit.chronologicalOrderValid) {
+      return scoreHoldout([], [], {
+        totalInputCount: input.length,
+        splitMode: `grouped-${groupBy}`,
+        leakageAudit: audit,
+        minSamples,
+        minMeaningfulDelta,
+        reasonPrefix: 'Chronological inversion detected across grouped series/day blocks (train timestamp >= val timestamp).'
+      });
+    }
     return scoreHoldout(trainItems, valItems, {
       totalInputCount: input.length,
       splitMode: `grouped-${groupBy}`,
-      leakageAudit: computeLeakageAudit(trainItems, valItems, ordering, cut, blocks.length - cut),
-      minSamples
+      leakageAudit: audit,
+      minSamples,
+      minMeaningfulDelta
     });
   }
 
@@ -419,6 +565,7 @@ export function evaluateDraftCalibration(samples, { minSamples = 25, trainRatio 
       splitMode: 'index-fallback',
       leakageAudit: computeLeakageAudit([], [], ordering, 0, 0),
       minSamples,
+      minMeaningfulDelta,
       reasonPrefix: `Need >= ${minSamples} chronological games for out-of-sample calibration (found ${validOnly.length}).`
     });
   }
@@ -429,7 +576,8 @@ export function evaluateDraftCalibration(samples, { minSamples = 25, trainRatio 
     totalInputCount: input.length,
     splitMode: 'index-fallback',
     leakageAudit: computeLeakageAudit(train, val, ordering, train.length, val.length),
-    minSamples
+    minSamples,
+    minMeaningfulDelta
   });
 }
 
@@ -445,29 +593,67 @@ export function evaluateSeriesHoldout(games, buildSamples, {
   minSamples = 25,
   trainRatio = 0.7,
   groupBy = 'series-and-day',
-  buildMode = 'auto'
+  buildMode = 'auto',
+  cutoffTs = null,
+  minMeaningfulDelta = DEFAULT_MIN_MEANINGFUL_DELTA
 } = {}) {
   const inputGames = Array.isArray(games) ? games.filter((g) => g && g.valid !== false) : [];
   if (typeof buildSamples !== 'function') {
     throw new TypeError('evaluateSeriesHoldout requires a buildSamples function.');
   }
 
-  const { blocks, ordering } = buildAtomicChronologicalBlocks(inputGames, groupBy);
-  const cut = chooseBlockSplit(blocks, trainRatio);
+  const { blocks, blockMeta, ordering, undatedExcluded = 0 } = buildAtomicChronologicalBlocks(inputGames, groupBy);
+  const useCutoff = cutoffTs !== null && cutoffTs !== undefined;
+  let cut = null;
+  if (useCutoff) {
+    const cRes = chooseBlockSplitByCutoff(blockMeta, Number(cutoffTs));
+    cut = cRes.cut;
+    if (cut === null) {
+      return scoreHoldout([], [], {
+        totalInputCount: inputGames.length,
+        splitMode: `series-holdout-${groupBy}`,
+        leakageAudit: computeLeakageAudit([], [], ordering, 0, 0, undatedExcluded),
+        minSamples,
+        minMeaningfulDelta,
+        reasonPrefix: cRes.straddled
+          ? 'Fixed cutoffTs straddles an atomic series/day block or non-monotonic chronology.'
+          : 'Fixed cutoffTs leaves train or validation split empty.'
+      });
+    }
+  } else {
+    cut = chooseBlockSplit(blocks, trainRatio);
+  }
   if (cut === null) {
     const singleGroup = blocks.length ? blocks[0].map((m) => m.item) : [];
     return scoreHoldout([], [], {
       totalInputCount: inputGames.length,
       splitMode: `series-holdout-${groupBy}`,
-      leakageAudit: computeLeakageAudit(singleGroup, [], ordering, blocks.length, 0),
+      leakageAudit: computeLeakageAudit(singleGroup, [], ordering, blocks.length, 0, undatedExcluded),
       minSamples,
-      reasonPrefix: 'Need at least 2 distinct series/day groups for leak-free holdout evaluation.'
+      minMeaningfulDelta,
+      reasonPrefix: undatedExcluded > 0
+        ? `Need at least 2 distinct dated series/day groups (${undatedExcluded} undated excluded).`
+        : 'Need at least 2 distinct series/day groups for leak-free holdout evaluation.'
     });
   }
 
   const trainGames = blocks.slice(0, cut).flatMap((b) => b.map((m) => m.item));
   const valGames = blocks.slice(cut).flatMap((b) => b.map((m) => m.item));
-  const leakageAudit = computeLeakageAudit(trainGames, valGames, ordering, cut, blocks.length - cut);
+  const leakageAudit = computeLeakageAudit(trainGames, valGames, ordering, cut, blocks.length - cut, undatedExcluded);
+  if (!leakageAudit.chronologicalOrderValid) {
+    return {
+      ...scoreHoldout([], [], {
+        totalInputCount: inputGames.length,
+        splitMode: `series-holdout-${groupBy}`,
+        leakageAudit,
+        minSamples,
+        minMeaningfulDelta,
+        reasonPrefix: 'Chronological inversion detected across grouped series/day blocks (train timestamp >= val timestamp).'
+      }),
+      trainGamesCount: 0,
+      valGamesCount: 0
+    };
+  }
 
   let trainSamples = [];
   let valSamples = [];
@@ -493,7 +679,8 @@ export function evaluateSeriesHoldout(games, buildSamples, {
     totalInputCount,
     splitMode: `series-holdout-${groupBy}`,
     leakageAudit,
-    minSamples
+    minSamples,
+    minMeaningfulDelta
   });
   return {
     ...result,

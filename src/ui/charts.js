@@ -31,7 +31,9 @@ export function renderRadarSvg(blueAxes, redAxes, blueLabel = 'BLUE', redLabel =
     return `<polygon points="${pts}" fill="${color}30" stroke="${color}" stroke-width="2"/>`;
   };
 
-  return `<svg viewBox="0 0 320 272" style="width:100%; max-width:340px; display:block; margin:0 auto;">
+  const radarTitle = `${escXml(blueLabel)} vs ${escXml(redLabel)} composition radar chart`;
+  return `<svg role="img" aria-label="${radarTitle}" viewBox="0 0 320 272" style="width:100%; max-width:340px; display:block; margin:0 auto;">
+    <title>${radarTitle}</title>
     ${rings}${spokes}
     ${poly(blueAxes, '#00aeef')}
     ${poly(redAxes, '#f43f5e')}
@@ -67,7 +69,9 @@ export function renderGoldDiffSvg(goldCurve, currentMinute = 999) {
             <text x="${padL - 8}" y="${yy + 3.5}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="ui-monospace, monospace">${lbl}</text>`;
   }).join('');
 
-  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%; display:block;">
+  const gdTitle = `Team gold difference curve from 0 to ${maxMin} minutes`;
+  return `<svg role="img" aria-label="${gdTitle}" viewBox="0 0 ${w} ${h}" style="width:100%; display:block;">
+    <title>${gdTitle}</title>
     <defs>
       <linearGradient id="gdGrad" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stop-color="#00aeef" stop-opacity="0.45"/>
@@ -106,7 +110,9 @@ export function renderWinProbCurveSvg(curve, tagA, tagB) {
             <text x="${x(c.game)}" y="${h - 9}" text-anchor="middle" fill="#64748b" font-size="9">${reachLbl}</text>`;
   }).join('');
 
-  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%; display:block;">
+  const wpTitle = `${escXml(tagA)} conditional win probability vs ${escXml(tagB)} by game`;
+  return `<svg role="img" aria-label="${wpTitle}" viewBox="0 0 ${w} ${h}" style="width:100%; display:block;">
+    <title>${wpTitle}</title>
     <line x1="${padL}" y1="${y(50)}" x2="${w - padR}" y2="${y(50)}" stroke="rgba(226,232,240,0.35)" stroke-dasharray="4,4"/>
     <text x="${padL - 8}" y="${y(75) + 4}" text-anchor="end" fill="#64748b" font-size="10">75%</text>
     <text x="${padL - 8}" y="${y(50) + 4}" text-anchor="end" fill="#94a3b8" font-size="10">50%</text>
@@ -135,5 +141,6 @@ export function renderOutcomeBarsSvg(outcomeCounts = {}) {
             <text x="${(x + bw / 2).toFixed(1)}" y="114" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700" font-family="ui-monospace, monospace">${k}</text>`;
   }).join('');
 
-  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%; display:block;">${bars}</svg>`;
+  const outTitle = 'Simulated best-of-five series scoreline distribution';
+  return `<svg role="img" aria-label="${outTitle}" viewBox="0 0 ${w} ${h}" style="width:100%; display:block;"><title>${outTitle}</title>${bars}</svg>`;
 }

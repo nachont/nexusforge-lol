@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WebStorm 2026.3.2 CLI Before/After Evidence</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      background: radial-gradient(circle at 20% 20%, #0f2238 0%, #070b12 65%);
+      color: #f1f5f9;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+      padding: 64px 96px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .eyebrow { color: #38bdf8; font-size: 20px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+    h1 { margin: 12px 0 8px; font-size: 52px; letter-spacing: -0.02em; }
+    .sub { color: #94a3b8; font-size: 22px; margin-bottom: 34px; }
+    table { width: 100%; border-collapse: collapse; background: rgba(16,23,34,0.92); border: 1px solid rgba(148,163,184,0.22); border-radius: 14px; overflow: hidden; }
+    th, td { padding: 20px 24px; text-align: left; border-bottom: 1px solid rgba(148,163,184,0.14); font-size: 22px; }
+    th { background: rgba(22,33,49,0.95); font-size: 16px; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; }
+    .delta-good { color: #22c55e; font-weight: 800; font-family: ui-monospace, Consolas, monospace; }
+    .delta-keep { color: #cbd5e1; font-weight: 700; font-family: ui-monospace, Consolas, monospace; }
+    .num { font-family: ui-monospace, Consolas, monospace; font-weight: 700; }
+    .note { margin-top: 28px; color: #cbd5e1; font-size: 19px; line-height: 1.5; background: rgba(16,23,34,0.75); border-left: 4px solid #00aeef; padding: 16px 22px; border-radius: 6px; }
+    code { color: #71d4fa; font-family: ui-monospace, Consolas, monospace; }
+  </style>
+</head>
+<body>
+  <div class="eyebrow">Real Offline Static Analysis · WebStorm 2026.3.2 (build WS-263.9005.87)</div>
+  <h1>Headless CLI Inspection: Before → After (−8 Findings)</h1>
+  <div class="sub"><code>inspect.bat &lt;safe-copy&gt; "Project Default" &lt;xml-out&gt; -d &lt;safe-copy&gt;/src -v2 -format xml</code> · 38 files under <code>src/</code> · Exit code 0 (both passes) · Non-vendor counts</div>
+  <table>
+    <thead>
+      <tr><th>WebStorm Inspection ID</th><th>Before</th><th>After</th><th>Delta</th><th>Fix Applied (Zero Suppressions)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ES6UnusedImports</code></td><td class="num">2</td><td class="num">0</td><td class="delta-good">−2</td><td>Removed unused <code>ROLES</code> imports in <code>synthetic-league.js</code> &amp; <code>app.js</code></td></tr>
+      <tr><td><code>UnnecessaryLocalVariableJS</code></td><td class="num">2</td><td class="num">0</td><td class="delta-good">−2</td><td>Removed redundant <code>badge</code> and <code>synAll</code> temporaries in <code>app.js</code></td></tr>
+      <tr><td><code>TrivialIfJS</code></td><td class="num">1</td><td class="num">0</td><td class="delta-good">−1</td><td>Simplified champion filter predicate in <code>app.js</code></td></tr>
+      <tr><td><code>ES6MissingAwait</code></td><td class="num">1</td><td class="num">0</td><td class="delta-good">−1</td><td>Added <code>await renderWarRoom()</code> inside <code>boot()</code></td></tr>
+      <tr><td><code>DuplicatedCode</code></td><td class="num">6</td><td class="num">4</td><td class="delta-good">−2</td><td>Extracted shared <code>resolveTeamGameOutcome()</code> in <code>macro-analytics.js</code></td></tr>
+      <tr><td><code>JSUnusedGlobalSymbols</code></td><td class="num">2</td><td class="num">2</td><td class="delta-keep">0</td><td>Retained public catalog exports (<code>ROLE_LABELS</code>, <code>getDataDragonVersion</code>)</td></tr>
+    </tbody>
+  </table>
+  <div class="note">
+    Also retained from baseline: <code>tests/inspection.html</code> documents the earlier <code>HALF_LIFE_OPTIONS</code> catch wired into the recency selector.
+    No Junie, Air, or JetBrains AI Assistant session is claimed; raw XML reports stay outside distributable archives.
+  </div>
+</body>
+</html>

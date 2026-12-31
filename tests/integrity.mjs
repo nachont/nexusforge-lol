@@ -141,4 +141,105 @@ test('Incomplete synthetic GRID CSV + truncated JSONL stay protected and null-sa
   assert.equal(fDs.games[0].winnerTeamId, null);
 });
 
+test('Metamorphic future-only mutation (seed 202612, 65% cutoff): changing only future outcomes/stats/mains leaves past metrics & val features unchanged', () => {
+  const ds = buildSyntheticDataset(202612);
+  const ages = [...new Set(ds.games.map((g) => g.ageDays))].sort((a, b) => b - a);
+  const cutoffAge = ages[Math.floor(ages.length * 0.65)]; // train: ageDays > cutoffAge, val/future: ageDays <= cutoffAge
+  const cutoffTs = -cutoffAge * 86400000 - 1;
+
+  const runFixed = (inputDs) => {
+    const ordered = inputDs.games.map((g) => ({ ...g, timestamp: -g.ageDays * 86400000 }));
+    let cap = null;
+    const report = evaluateSeriesHoldout(ordered, (train, val) => {
+      const trS = buildCalibrationSamples({ teams: inputDs.teams, games: train });
+      const allS = buildCalibrationSamples({ teams: inputDs.teams, games: [...train, ...val] }, new Set(val));
+      const vaS = allS.slice(trS.length);
+      cap = {
+        trS,
+        vaFeaturesById: new Map(
+          [...train, ...val]
+            .slice()
+            .sort((a, b) => (b.ageDays - a.ageDays) || String(a.gameId || '').localeCompare(String(b.gameId || '')))
+            .map((g, idx) => [g.gameId, allS[idx]?.features || null])
+        ),
+        valIds: val.map((g) => g.gameId)
+      };
+      return { train: trS, val: vaS };
+    }, { minSamples: 20, cutoffTs });
+    return { report, cap };
+  };
+
+  const base = runFixed(ds);
+  const origValIds = base.cap.valIds;
+  const pastOnlyGames = ds.games.filter((g) => g.ageDays > cutoffAge);
+  const pastTeamMetricsBase = computeTeamMetrics({ source: 'synthetic-demo', games: pastOnlyGames }, ds.teams[0].id);
+
+  // Strictly future mutations (same array order!): global mains + flipped future outcomes/stats + 10 extreme appended future games
+  const bogusTeams = ds.teams.map((t) => ({
+    ...t,
+    roster: t.roster.map((p) => ({ ...p, mains: ['Yuumi', 'Teemo', 'Zoe'] }))
+  }));
+  const mutatedGames = ds.games.map((g) => {
+    if (g.ageDays > cutoffAge) return g;
+    const flipped = g.winnerSide === 'blue' ? 'red' : 'blue';
+    return {
+      ...g,
+      winnerSide: flipped,
+      winnerTeamId: flipped === 'blue' ? g.blueTeamId : g.redTeamId,
+      gd15: 99999,
+      durationSec: 9999,
+      blueBans: ['Yuumi', 'Teemo', 'Zoe', 'Singed', 'Shaco']
+    };
+  });
+  for (let i = 0; i < 10; i++) {
+    mutatedGames.push({
+      ...ds.games[0],
+      gameId: `FUTURE-${i}`,
+      seriesId: `FUT-SER-${i}`,
+      ageDays: -i - 1,
+      winnerSide: i % 2 ? 'blue' : 'red',
+      winnerTeamId: i % 2 ? ds.games[0].blueTeamId : ds.games[0].redTeamId,
+      gd15: -50000,
+      bluePicks: ds.games[0].bluePicks.map((p) => ({ ...p, champId: 'Zoe', kills: 99, cspm: 20 })),
+      redPicks: ds.games[0].redPicks.map((p) => ({ ...p, champId: 'Teemo', kills: 0, cspm: 1 }))
+    });
+  }
+
+  const mut = runFixed({ teams: bogusTeams, games: mutatedGames });
+  const pastOnlyAfter = mutatedGames.filter((g) => g.ageDays > cutoffAge);
+  const pastTeamMetricsAfter = computeTeamMetrics({ source: 'synthetic-demo', games: pastOnlyAfter }, ds.teams[0].id);
+
+  assert.deepEqual(mut.cap.trS, base.cap.trS, 'Future mutations altered train samples!');
+  assert.deepEqual(mut.report.model.weights, base.report.model.weights, 'Future mutations altered fitted weights!');
+  assert.equal(mut.report.model.bias, base.report.model.bias, 'Future mutations altered fitted bias!');
+  assert.equal(mut.report.rawMetrics.priorRate, base.report.rawMetrics.priorRate, 'Future mutations altered train priorRate!');
+  assert.deepEqual(pastTeamMetricsAfter, pastTeamMetricsBase, 'Past-scoped aggregate team metrics must be invariant to future mutations!');
+  for (const vid of origValIds) {
+    assert.deepEqual(
+      mut.cap.vaFeaturesById.get(vid),
+      base.cap.vaFeaturesById.get(vid),
+      `Future mutations altered earlier validation feature vector for gameId=${vid}`
+    );
+  }
+});
+
+test('Order-reversal invariance ONLY (seed 202612): reversing games preserves topPicks, bannedAgainst, targetBans, killCoords, objEvents & evidence links bit-for-bit', () => {
+  const ds = buildSyntheticDataset(202612);
+  const revDs = { ...ds, games: [...ds.games].reverse() };
+  for (const t of ds.teams) {
+    const m1 = computeTeamMetrics(ds, t.id);
+    const m2 = computeTeamMetrics(revDs, t.id);
+    assert.deepEqual(m2.topPicks, m1.topPicks, `topPicks order changed for ${t.tag}`);
+    assert.deepEqual(m2.bannedAgainst, m1.bannedAgainst, `bannedAgainst order changed for ${t.tag}`);
+    assert.deepEqual(m2.targetBans, m1.targetBans, `targetBans order changed for ${t.tag}`);
+    assert.deepEqual(m2.killCoords, m1.killCoords, `killCoords order changed for ${t.tag}`);
+    assert.deepEqual(m2.objEvents, m1.objEvents, `objEvents order changed for ${t.tag}`);
+    const ex1 = detectOpponentExploits(ds, t.id, m1);
+    const ex2 = detectOpponentExploits(revDs, t.id, m2);
+    assert.deepEqual(ex2.map((e) => e.evidenceLink?.gameKey), ex1.map((e) => e.evidenceLink?.gameKey), `evidenceLink target changed on reverse for ${t.tag}`);
+    assert.deepEqual(computePairSynergies(revDs, t.id), computePairSynergies(ds, t.id), `pair synergies changed on reverse for ${t.tag}`);
+  }
+  assert.deepEqual(buildCalibrationSamples(revDs), buildCalibrationSamples(ds), 'buildCalibrationSamples changed on reverse');
+});
+
 console.log(`\nALL ${passed} INTEGRITY, LEAKAGE & INCOMPLETE-GRID TESTS PASSED`);
