@@ -6,12 +6,12 @@ Zero unpermitted music or third-party trademarks; zero accuracy promises; synthe
 
 | Time | On-Screen Evidence (Live Final App) | Narration & Exact SRT Cue |
 | --- | --- | --- |
-| **0:00–0:06** | War-Room Overview (`t=0`) | Game four of a Hard Fearless best-of-five, tied two to one. Thirty champions are already locked out. |
+| **0:00–0:06** | War-Room Overview (`t=0`) | Game four. We lead two to one. Thirty champions are locked. Who do we ban? |
 | **0:06–0:14** | Target-Ban Table (`OBS → ADJ WR% (95% CI)`) + `Small-sample adjusted` pill | Only sixty-four champions carry curated analytics; extra portraits use heuristic tags. Credible intervals guard small samples. |
 | **0:14–0:22** | `Half-life: 7d` visibly active | Switch recency half-life from thirty to seven days: adjusted win rates and effective sample sizes shift right away. |
 | **0:22–0:32** | Game 4 Coach Mode (`SCORE 2–1`, `30 locked`, `#coachCompare12`, `Score / Worst-case / Expected`) | Open Game Four Coach Mode: score two-one, thirty locked. Every single call stays strictly manual. |
 | **0:32–0:44** | Draft Room Comparator `#altCompareBox` (`Corki` vs `Maokai`, `G5 Legal Effect`) | Before deciding, compare #1 Corki and #2 Maokai. Hard Fearless locks picks, never bans, so leaving Corki open carries G4 risk. |
-| **0:44–0:54** | Coach Mode, note `Deny Maokai flex now (58.4% adj, 4g Low). G5: Maokai stays legal; Corki only if unpicked.`, click `#2 Override Maokai` | Both sit at 4/4 observed (Low confidence; 58.4 vs 57.9 adjusted). Maokai offers three-role flex, so we override with a note. |
+| **0:44–0:54** | Coach Mode, note `Deny Maokai flex now (58.4% adj, 4g Low). G5: Maokai stays legal; Corki only if unpicked.`, click `#2 Override Maokai` | Corki: 57.9% adj; Maokai: 58.4% adj (4/4 each, Low confidence). Maokai flexes three roles, so we override with a note. |
 | **0:54–1:04** | Draft Room Decision Log (`G4 BB1 Maokai Override`, exact Hard Fearless rule & note) | Back in Draft Room, the log saves Maokai as Override, the exact Hard Fearless rule, and our note. |
 | **1:04–1:12** | What-If preview banner → cancel | Preview a reply non-destructively, then cancel cleanly whenever the staff disagrees. |
 | **1:12–1:22** | Bo5 Monte Carlo `10,000` sims (Web Worker) | Run ten thousand seeded Bo5 scenarios in a background worker. Every series stops immediately at three wins. |
@@ -22,6 +22,6 @@ Zero unpermitted music or third-party trademarks; zero accuracy promises; synthe
 | **1:56–2:04** | Series Pre-Objective Rollup | Check the series rollup and missing-data gaps. No wards, fog, or continuous positions are ever inferred. |
 | **2:04–2:14** | GRID Data Lab & Privacy Guard | In the Data Lab, local feeds stay in volatile browser memory with external calls, links, and storage disabled. |
 | **2:14–2:22** | 12 in-app checks + `runner.html` (`57/57`, Tab 2) | Run twelve in-app checks and inspect all fifty-seven browser regressions in the second tab. |
-| **2:22–2:28** | `tests/webstorm-diff.html` (`WS-263.9005.87`, `−8` findings, zero suppressions) | Two headless WebStorm 2026.3.2 inspections removed eight real code issues with zero warnings suppressed. |
+| **2:22–2:28** | `tests/webstorm-diff.html` (`WS-263.9005.87`, `−8` findings, zero suppressions) | Two WebStorm inspections helped us fix eight findings without suppressing warnings. |
 | **2:28–2:42** | Exported War-Room HTML report (`C9D · BLUE`, `CVG · BLUE`, `2–1`, `Maokai (Override)`, `Next-Game Rule`, exact note, `Synthetic Replay Dataset`) | Export the A4 brief: team, side, and running score explain two-one, carrying Maokai, the G5 rule, and our note. |
 | **2:42–2:50** | Closing card (`https://nachont.github.io/nexusforge-lol/` & `https://github.com/nachont/nexusforge-lol`) | NexusForge — try the live demo at nachont.github.io/nexusforge-lol and explore github.com/nachont/nexusforge-lol. |
